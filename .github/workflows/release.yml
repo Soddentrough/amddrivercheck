@@ -61,7 +61,18 @@ jobs:
       - name: Run PowerShell Unit Tests
         shell: powershell
         run: |
-          $res = Invoke-Pester -Script .\tests\PlatformDiagnostics.Tests.ps1, .\tests\AppIntegration.Tests.ps1 -PassThru
+          $pesterMod = Import-Module Pester -PassThru -ErrorAction Stop
+          Write-Host "Using Pester $($pesterMod.Version)"
+          $testFiles = @(".\tests\PlatformDiagnostics.Tests.ps1", ".\tests\AppIntegration.Tests.ps1")
+          if ($pesterMod.Version.Major -ge 5) {
+            $cfg = New-PesterConfiguration
+            $cfg.Run.Path = $testFiles
+            $cfg.Run.PassThru = $true
+            $cfg.Output.Verbosity = 'Detailed'
+            $res = Invoke-Pester -Configuration $cfg
+          } else {
+            $res = Invoke-Pester -Script $testFiles -PassThru
+          }
           if (-not $res -or $res.FailedCount -gt 0) {
             Write-Error "PowerShell unit tests failed ($($res.FailedCount) failure(s))."
             exit 1

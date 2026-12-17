@@ -861,7 +861,10 @@ Describe "End-to-End Blindspot Integration - AM5 7700X + 7900 GRE + Dual Monitor
 
 Describe "Regression - Issue #1 Get-PnpDeviceDiagnostics Parameter Binding" {
     It "Contains no unparenthesized control-flow statements after parameter flags in Get-PnpDeviceDiagnostics.ps1" {
-        $pnpScript = Join-Path $repoRoot "scripts\Get-PnpDeviceDiagnostics.ps1"
+        $dcMod = Get-Module DriverCheck
+        if (-not $dcMod) { $dcMod = Get-Module DcHardwareHealth }
+        $rootDir = if ($dcMod) { Split-Path -Parent (Split-Path -Parent $dcMod.ModuleBase) } else { (Get-Location).Path }
+        $pnpScript = Join-Path $rootDir "scripts\Get-PnpDeviceDiagnostics.ps1"
         $content = Get-Content -LiteralPath $pnpScript -Raw -Encoding UTF8
         $content | Should -Not -Match '(?i)(?:^|\s)-[a-zA-Z][a-zA-Z0-9]*\s+(?:if|switch|foreach|for|while)\s*\('
     }

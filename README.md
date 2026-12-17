@@ -174,7 +174,7 @@ Requires the **.NET 8 SDK** (and optionally **Inno Setup 6** for `DriverCheck-Se
 dotnet test app\DriverCheck.sln -c Release
 
 # Run PowerShell Pester tests
-Invoke-Pester -Script .\tests\AppIntegration.Tests.ps1, .\tests\PlatformDiagnostics.Tests.ps1, .\tests\ResolvedTimeoutAnalysis.Tests.ps1
+Invoke-Pester .\tests\AppIntegration.Tests.ps1, .\tests\PlatformDiagnostics.Tests.ps1, .\tests\ResolvedTimeoutAnalysis.Tests.ps1
 
 # Build release portable ZIP (and Inno Setup installer if ISCC.exe is installed)
 .\build-release.ps1 -Version 5.0.0
