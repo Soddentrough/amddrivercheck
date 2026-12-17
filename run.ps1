@@ -27,13 +27,13 @@ $zipUrl = if ($DownloadUrl) {
     $env:DRIVERCHECK_ZIP_URL
 } else {
     $repo = if ($env:DRIVERCHECK_REPO) { $env:DRIVERCHECK_REPO } else { "Soddentrough/amddrivercheck" }
-    "https://github.com/$repo/releases/latest/download/drivercheck-v4.5.0.zip"
+    "https://github.com/$repo/releases/latest/download/drivercheck-v5.0.0.zip"
 }
 $zipFile = Join-Path $env:TEMP "drivercheck_temp.zip"
 
 Write-Host ""
 Write-Host "========================================================================" -ForegroundColor Cyan
-Write-Host "  DRIVERCHECK LAUNCHER (v4.5.0)" -ForegroundColor Cyan
+Write-Host "  DRIVERCHECK LAUNCHER (v5.0.0)" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 
 $scanParams = @{ ExportHtml = $true; OpenReport = $true }

@@ -70,6 +70,9 @@ function Read-DcSharedLogLines {
 }
 
 function Get-DcSteamPath {
+    if ($env:DRIVERCHECK_TARGET_STEAMPATH -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_STEAMPATH -ErrorAction SilentlyContinue)) {
+        return $env:DRIVERCHECK_TARGET_STEAMPATH
+    }
     $steamPath = $null
     $regVal = Get-ItemProperty -Path "HKCU:\Software\Valve\Steam" -Name "SteamPath" -ErrorAction SilentlyContinue
     if ($regVal -and $regVal.SteamPath) {
@@ -447,10 +450,19 @@ function Get-DcEngineLogs {
     )
 
     $results = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $effUserProfile = if ($env:DRIVERCHECK_TARGET_USERPROFILE -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_USERPROFILE -ErrorAction SilentlyContinue)) { $env:DRIVERCHECK_TARGET_USERPROFILE } else { $env:USERPROFILE }
+    $effLocalAppData = if ($env:DRIVERCHECK_TARGET_LOCALAPPDATA -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_LOCALAPPDATA -ErrorAction SilentlyContinue)) {
+        $env:DRIVERCHECK_TARGET_LOCALAPPDATA
+    } elseif ($env:DRIVERCHECK_TARGET_USERPROFILE) {
+        Join-Path $effUserProfile "AppData\Local"
+    } else {
+        $env:LOCALAPPDATA
+    }
+    $effRoamingAppData = if ($env:DRIVERCHECK_TARGET_USERPROFILE) { Join-Path $effUserProfile "AppData\Roaming" } else { $env:APPDATA }
 
     # 1. Unreal Engine Saved Logs & CrashContext (%LOCALAPPDATA%\*\Saved\Logs\*.log and %LOCALAPPDATA%\*\Saved\Crashes\*)
-    if (Test-Path $env:LOCALAPPDATA) {
-        $ueLogDirs = Get-ChildItem "$env:LOCALAPPDATA" -Directory -ErrorAction SilentlyContinue |
+    if ($effLocalAppData -and (Test-Path $effLocalAppData)) {
+        $ueLogDirs = Get-ChildItem "$effLocalAppData" -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "Saved\Logs" } |
             Where-Object { Test-Path $_ }
 
@@ -461,7 +473,7 @@ function Get-DcEngineLogs {
             foreach ($log in $logs) {
                 $lines = Read-DcSharedLogLines -Path $log.FullName -Tail 250
                 $critLines = $lines | Where-Object {
-                    $_ -match '(?i)Fatal error|CrashReportClient|Assertion failed|GPU Crash dump Triggered|DXGI_ERROR|D3D12.*Hung|DeviceRemovedReason|DRED|AutoBreadcrumbs|Out of memory'
+                    $_ -match '(?i)Fatal error|LowLevelFatalError|Unhandled Exception:\s*EXCEPTION_|GPU Crashed or D3D Device Removed|D3D11.*Removed|Ensure condition failed|CrashReportClient|Assertion failed|GPU Crash dump Triggered|DXGI_ERROR|D3D12.*Hung|DeviceRemovedReason|DRED|AutoBreadcrumbs|Out of memory'
                 } | ForEach-Object { Protect-DcLogText $_ }
                 if ($critLines) {
                     $sb = Get-DcShaderAndBreadcrumbs -Lines $lines
@@ -483,7 +495,7 @@ function Get-DcEngineLogs {
         }
 
         # Unreal Saved Crashes (CrashContext.runtime-xml)
-        $ueCrashDirs = Get-ChildItem "$env:LOCALAPPDATA" -Directory -ErrorAction SilentlyContinue |
+        $ueCrashDirs = Get-ChildItem "$effLocalAppData" -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "Saved\Crashes" } |
             Where-Object { Test-Path $_ }
 
@@ -526,7 +538,7 @@ function Get-DcEngineLogs {
     }
 
     # 2. Unity Engine Player Logs (%USERPROFILE%\AppData\LocalLow\*\*\Player.log)
-    $localLow = Join-Path $env:USERPROFILE "AppData\LocalLow"
+    $localLow = Join-Path $effUserProfile "AppData\LocalLow"
     if (Test-Path $localLow) {
         $unityLogs = Get-ChildItem -Path $localLow -Recurse -Include "Player.log", "Player-prev.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -555,7 +567,7 @@ function Get-DcEngineLogs {
     }
 
     # 3. idTech Engine Console Logs (%USERPROFILE%\Saved Games\*\base\*.log)
-    $savedGames = Join-Path $env:USERPROFILE "Saved Games"
+    $savedGames = Join-Path $effUserProfile "Saved Games"
     if (Test-Path $savedGames) {
         $idLogs = Get-ChildItem -Path $savedGames -Recurse -Filter "qconsole.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -584,7 +596,7 @@ function Get-DcEngineLogs {
     }
 
     # 4. Godot Engine Logs (%APPDATA%\Godot\app_userdata\*\logs\godot.log)
-    $godotDir = Join-Path $env:APPDATA "Godot\app_userdata"
+    $godotDir = Join-Path $effRoamingAppData "Godot\app_userdata"
     if (Test-Path $godotDir) {
         $godotLogs = Get-ChildItem -Path $godotDir -Recurse -Filter "godot.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -611,7 +623,7 @@ function Get-DcEngineLogs {
     }
 
     # 5. Pearl Abyss / BlackSpace Engine Logs (%LOCALAPPDATA%\Pearl Abyss\log\*.log)
-    $paLogDir = Join-Path $env:LOCALAPPDATA "Pearl Abyss\log"
+    $paLogDir = Join-Path $effLocalAppData "Pearl Abyss\log"
     if (Test-Path $paLogDir) {
         $paLogs = Get-ChildItem -Path $paLogDir -Filter "*.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -638,7 +650,7 @@ function Get-DcEngineLogs {
     }
 
     # 6. CD Projekt Red / REDengine (Cyberpunk 2077 / Witcher 3)
-    $cdprDir = Join-Path $env:LOCALAPPDATA "CD Projekt Red"
+    $cdprDir = Join-Path $effLocalAppData "CD Projekt Red"
     if (Test-Path $cdprDir) {
         $cdprLogs = Get-ChildItem -Path $cdprDir -Recurse -Include "stacktrace.txt", "*.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -665,7 +677,7 @@ function Get-DcEngineLogs {
     }
 
     # 7. Bethesda / Creation Engine (Starfield / Fallout)
-    $docsGames = Join-Path $env:USERPROFILE "Documents\My Games"
+    $docsGames = Join-Path $effUserProfile "Documents\My Games"
     if (Test-Path $docsGames) {
         $bethLogs = Get-ChildItem -Path $docsGames -Recurse -Include "*.log", "CrashLog*.txt" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }
@@ -692,7 +704,7 @@ function Get-DcEngineLogs {
     }
 
     # 8. Capcom RE Engine
-    $capcomDir = Join-Path $env:LOCALAPPDATA "CAPCOM"
+    $capcomDir = Join-Path $effLocalAppData "CAPCOM"
     if (Test-Path $capcomDir) {
         $capcomLogs = Get-ChildItem -Path $capcomDir -Recurse -Filter "*.log" -File -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -ge $Cutoff -and $_.LastWriteTime -le $EndTime }

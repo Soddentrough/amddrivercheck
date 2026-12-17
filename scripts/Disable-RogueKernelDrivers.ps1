@@ -31,6 +31,15 @@ Write-Host ""
 
 $report = Get-DcProblematicKernelDrivers
 
+if ($report.PSObject.Properties['HardwareControlSuites'] -and @($report.HardwareControlSuites).Count -gt 0) {
+    Write-Host "Active User-Mode Hardware Control / Monitoring Suites (Observed Only):" -ForegroundColor Cyan
+    foreach ($suite in $report.HardwareControlSuites) {
+        Write-Host "  * $($suite.Name) - $($suite.Note)" -ForegroundColor Gray
+    }
+    Write-Host "  (Note: These user-mode suites are listed for context and are NOT modified by this script.)" -ForegroundColor DarkGray
+    Write-Host ""
+}
+
 if ($report.Drivers.Count -eq 0) {
     Write-Host "[OK] Clean system: No known rogue or legacy kernel port I/O drivers detected." -ForegroundColor Green
     Write-Host "No services matching inpoutx64, WinRing0, ENE, or related drivers found." -ForegroundColor DarkGray

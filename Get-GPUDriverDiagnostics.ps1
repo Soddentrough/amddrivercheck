@@ -65,6 +65,18 @@ foreach ($gpu in $hwInfo.Gpus) {
     Write-Host "    +- Release Date:   $($gpu.DriverDate)" -ForegroundColor DarkGray
     Write-Host "    +- Provider:       $($gpu.Provider)" -ForegroundColor DarkGray
     Write-Host "    +- Status:         $($gpu.Status)" -ForegroundColor $statusColor
+    if ($gpu.PSObject.Properties['PcieLinkSummary'] -and $gpu.PcieLinkSummary) {
+        $bdfS = if ($gpu.PSObject.Properties['PcieBdf'] -and $gpu.PcieBdf) { " [BDF $($gpu.PcieBdf)]" } else { "" }
+        $pcieCol = if ($gpu.PSObject.Properties['IsPcieWidthDegraded'] -and $gpu.IsPcieWidthDegraded) { [ConsoleColor]::Red } else { [ConsoleColor]::DarkGray }
+        Write-Host "    +- PCIe Link:      $($gpu.PcieLinkSummary)$bdfS" -ForegroundColor $pcieCol
+        if ($gpu.PSObject.Properties['IsPcieWidthDegraded'] -and $gpu.IsPcieWidthDegraded) {
+            Write-Host "    [!] WARNING: Negotiated PCIe width x$($gpu.PcieCurrentLinkWidth) < card max x$($gpu.PcieMaxLinkWidth)!" -ForegroundColor Red
+            $hasIssues = $true
+        }
+    }
+    $vbS = if ($gpu.PSObject.Properties['VbiosVersion'] -and $gpu.VbiosVersion) { $gpu.VbiosVersion } else { "Unknown" }
+    $irqS = if ($gpu.PSObject.Properties['InterruptMode'] -and $gpu.InterruptMode) { $gpu.InterruptMode } else { "Unknown" }
+    Write-Host "    +- VBIOS / IRQ:    $vbS | $irqS" -ForegroundColor DarkGray
 
     if ($gpu.IsGeneric) {
         Write-Host "    [!] WARNING: Running on generic Microsoft Basic Display Adapter driver!" -ForegroundColor Red
@@ -73,12 +85,28 @@ foreach ($gpu in $hwInfo.Gpus) {
 }
 Write-Host ""
 
-# 3. Check Dual-GPU Conflict
+# 3. Check Dual-GPU Conflict, Residue, Vulkan Layers & GPU Audio
 if ($hwInfo.DualGpuConflict) {
     Write-Host "[!] CONFLICT DETECTED: $($hwInfo.DualGpuDetails)" -ForegroundColor Red
     $hasIssues = $true
 } else {
     Write-Host "[ OK ] No dual-GPU driver stack conflicts detected." -ForegroundColor Green
+}
+if ($hwInfo.HasGhostDrivers) {
+    foreach ($gd in $hwInfo.GhostGpuDrivers) {
+        Write-Host "[!] RESIDUE: $gd" -ForegroundColor Yellow
+        $hasIssues = $true
+    }
+}
+if ($hwInfo.PSObject.Properties['VulkanLayers'] -and $hwInfo.VulkanLayers) {
+    $vk = $hwInfo.VulkanLayers
+    $vkCol = if ($vk.HasIssues) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Green }
+    Write-Host "[$(if ($vk.HasIssues) { '!' } else { ' OK ' })] Vulkan Layers: $($vk.EnabledCount) enabled (Cross-vendor: $($vk.CrossVendorLayers.Count), Missing JSON: $($vk.MissingFileLayers.Count))" -ForegroundColor $vkCol
+}
+if ($hwInfo.PSObject.Properties['GpuAudio'] -and $hwInfo.GpuAudio) {
+    $audCol = if ($hwInfo.GpuAudio.HasIssues) { [ConsoleColor]::Red } else { [ConsoleColor]::Green }
+    Write-Host "[$(if ($hwInfo.GpuAudio.HasIssues) { '!' } else { ' OK ' })] GPU Audio: $($hwInfo.GpuAudio.Summary)" -ForegroundColor $audCol
+    if ($hwInfo.GpuAudio.HasIssues) { $hasIssues = $true }
 }
 Write-Host ""
 
@@ -104,6 +132,15 @@ if ($ApplyFix) {
         if ($hwInfo.DualGpuConflict) {
             Write-Host "  * Align discrete and integrated GPU drivers using the official AMD installer," -ForegroundColor White
             Write-Host "    or disable integrated graphics in BIOS if not using motherboard display ports." -ForegroundColor White
+        }
+        if ($hwInfo.HasGhostDrivers) {
+            Write-Host "  * Cross-vendor GPU residue detected; run DDU in Safe Mode for the previous vendor if experiencing freezes." -ForegroundColor White
+        }
+        if (@($hwInfo.Gpus | Where-Object { $_.PSObject.Properties['IsPcieWidthDegraded'] -and $_.IsPcieWidthDegraded }).Count -gt 0) {
+            Write-Host "  * PCIe lane width is below card maximum; reseat GPU, verify primary x16 slot, or bypass riser cable." -ForegroundColor White
+        }
+        if ($hwInfo.PSObject.Properties['GpuAudio'] -and $hwInfo.GpuAudio -and $hwInfo.GpuAudio.HasIssues) {
+            Write-Host "  * GPU audio endpoint reported an error; reinstall display audio driver or check Device Manager." -ForegroundColor White
         }
     } else {
         Write-Host "[ OK ] Graphics hardware and Windows Update policies are properly aligned." -ForegroundColor Green

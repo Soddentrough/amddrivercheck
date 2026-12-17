@@ -3,75 +3,83 @@
 ========================================================================
 
 QUICK START:
-1. Extract all contents of this ZIP file to a folder.
-2. Double-click "Run-Diagnostics.bat"
-3. Select Option [1] "Crash check and Report".
-   (Or select Option [2] "Check full crash history" to scan all recent incidents).
-4. An HTML report (CrashReport_<timestamp>.html) will open in your browser,
-   and the terminal will show a numbered menu of any recommended fixes you
-   can apply right away.
+1. Extract all contents of this ZIP file to a folder (or run the Setup installer).
+2. Double-click "DriverCheck.exe" (or "Run-Diagnostics.bat" for the CLI menu).
+3. Click "Full Scan (Admin)" to include Windows Blue Screen dumps,
+   LiveKernelReports, and NVMe SMART counters, or "Quick Scan" for a
+   standard-user scan.
+4. Review the plain-English Verdict, Cause Separation, and "What This
+   Rules Out", then apply any backed-up 1-click fixes under Fixes &
+   Rollback (all system fixes save a restore snapshot to
+   %LOCALAPPDATA%\DriverCheck\Backups).
 
 ------------------------------------------------------------------------
 WHAT THIS TOOL CHECKS:
 ------------------------------------------------------------------------
 1. GPU Driver Timeouts (TDR / Event 4101 / 0x141 / 0x193)
-   - Checks if the display driver stopped responding or hit a watchdog timeout.
-   - Checks TdrDelay, TdrLevel, and Hardware-Accelerated GPU Scheduling.
+   - Separates GPU driver bugs from overlays, shader workloads, and OS
+     events, and checks TdrDelay, TdrLevel, HAGS, and DWM MPO.
 
 2. Shader Compilation Crashes & Corrupted Shader Caches
    - Identifies crashes in shader compiler DLLs (amdxc64.dll, amdxx64.dll,
-     nvwgf2umx.dll, oo2core_*.dll).
-   - Provides one-step shader cache cleanup (DirectX D3DSCache, AMD DxCache,
-     DxcCache, VkCache, and NVIDIA DXCache).
+     nvwgf2umx.dll, oo2core_*.dll) and Unreal DRED breadcrumbs.
+   - Provides one-click shader cache cleanup (DirectX, AMD, NVIDIA).
 
-3. Black Screens & Unexpected Reboots
-   - Checks Kernel-Power Event 41 (BugcheckCode 0) and unexpected shutdowns
-     (Event 6008).
+3. Windows BSODs, Black Screens & Unexpected Reboots
+   - Decodes PAGEDU64 Blue Screen stop codes, parameters, and timestamps
+     offline (plus optional 1-click WinDbg install for full call stacks).
+   - Checks Kernel-Power Event 41 (BugcheckCode 0) and Event 6008.
 
-4. PCIe Bus & Riser Cable Errors (WHEA Event 17)
-   - Scans WHEA-Logger for PCIe link communication errors caused by riser
-     cables or slot seating issues.
+4. PCIe Bus, Riser Cables & WHEA Errors (Events 17 / 18 / 19)
+   - Scans WHEA-Logger for PCIe AER and CPU Machine Check errors and
+     resolves BDF addresses to the exact GPU, NVMe drive, or Root Port.
+   - Checks GPU PCIe negotiated lane width/Gen and Resizable BAR.
 
-5. Out-of-Memory / Pagefile Exhaustion (Event 2004)
-   - Flags when games crash because Windows ran out of virtual memory commit
-     space or has a disabled/undersized pagefile.
+5. Storage NVMe SMART Health & Out-of-Memory (Event 2004)
+   - Checks physical drive health, wear %, temperature, and R/W errors.
+   - Flags virtual memory commit exhaustion and missing pagefiles.
 
-6. GPU Driver Status & Windows Update Overwrite Protection
-   - Detects driver version mismatches between discrete GPUs and integrated
-     CPU graphics.
-   - Can lock Windows Update from silently overwriting your GPU driver with
-     an older version.
+6. GPU Driver Status, Vulkan Layers & Windows Update Protection
+   - Detects dual-GPU driver mismatches, GPU audio errors, and stale
+     cross-vendor Vulkan layers.
+   - Can lock Windows Update from silently overwriting GPU drivers.
 
-7. Game Engine Logs & Crash Dumps
-   - Inspects Unreal Engine, Unity, idTech, Godot, Steam, Windows WER, and
-     kernel watchdog crash dumps (0xC0000005, 0x887A0006, 0x141, 0x193).
+7. Game Engine Logs & User-Mode Crash Dumps
+   - Inspects Unreal, Unity, idTech, Godot, Pearl Abyss, REDengine,
+     Creation Engine, RE Engine, Steam, and WER crash dumps.
 
-8. Monitor Refresh Rate & DisplayPort Bandwidth Limits
-   - Checks monitor EDID timings for high pixel clocks or vertical blanking
-     that can cause brief 2-3s black screens on DisplayPort 1.2a monitors.
+8. Monitor Refresh Rate, GPU Routing & DisplayPort Bandwidth Limits
+   - Reports each monitor's independent resolution, refresh rate, and
+     connected GPU (catching mismatched refresh rates and monitors
+     accidentally plugged into integrated graphics instead of the dGPU).
+   - Checks monitor EDID timings for high pixel clocks or vertical
+     blanking that can cause brief black screens on DP 1.2a monitors.
 
-9. PCIe Slot Power Saving (ASPM) Timeouts
-   - Checks if PCIe Link State Power Management is enabled and causing GPU
-     driver timeouts when waking the PCIe link.
+9. PCIe Slot Power Saving (ASPM) & Wake Stability
+   - Checks if PCIe ASPM or Fast Startup is enabled alongside timeouts or
+     0x9F power-state hangs.
 
-10. Conflicting RGB / Hardware Monitor Kernel Drivers (0x93)
-   - Checks for legacy direct port I/O drivers (inpoutx64.sys, WinRing0,
-     ene.sys, AsrOmgDrv.sys, gdrv.sys) that conflict with game anti-cheat.
+10. Anti-Cheat, Code Integrity & Conflicting RGB Drivers (0x93)
+    - Checks kernel anti-cheats (Vanguard, EAC, BattlEye), Secure Boot,
+      HVCI, TPM, and Windows Code Integrity driver/DLL load blocks.
+    - Checks for legacy direct port I/O drivers (inpoutx64.sys, WinRing0,
+      ene.sys, AsrOmgDrv.sys, gdrv.sys) that conflict with anti-cheat.
 
-11. Motherboard, BIOS & Chipset Drivers
-   - Checks motherboard model, BIOS date, AMD/Intel chipset driver versions,
-     and Device Manager error codes (Code 28 / Code 43).
+11. Motherboard, BIOS, RAM & Chipset Drivers
+    - Checks motherboard model, AM5/Intel BIOS advisories, AMD/Intel
+      chipset versions, DDR5/DDR4 EXPO & DIMM slot layout (A2+B2),
+      orphaned Ryzen Master services, and Device Manager errors (Code 28/43).
 
 12. Network Connection Drops & UDP Port Exhaustion
-   - Checks for PCI network controller resets (Event 1), Ethernet link drops
-     (Event 4042), Steam watchdog pipe stalls, and UDP port exhaustion
-     (Event 4266).
+    - Checks for PCI network controller resets (Event 1), Ethernet link
+      drops (Event 4042), Steam pipe stalls, and UDP port exhaustion (4266).
 
 ------------------------------------------------------------------------
 SHARING RESULTS FOR TECH SUPPORT (DISCORD / REDDIT):
 ------------------------------------------------------------------------
-- Select Option [3] in "Run-Diagnostics.bat" to create a support ZIP
-  containing your HTML report and sanitized logs.
-- Or copy the summary text from the bottom of the HTML report.
+- In DriverCheck.exe: click "Copy Summary" in the top bar for a
+  redacted plain-text summary, or click "Support ZIP" to instantly
+  generate DriverCheck_SupportBundle.zip.
+- In Run-Diagnostics.bat: select Option [3] to create a Support ZIP.
 
 For more details, see README.md.

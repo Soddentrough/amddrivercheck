@@ -1,0 +1,28 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DriverCheck.App", "DriverCheck.App\DriverCheck.App.csproj", "{83AEA1D8-126C-4D2D-957D-67FA61157895}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DriverCheck.App.Tests", "DriverCheck.App.Tests\DriverCheck.App.Tests.csproj", "{B8E3881F-830F-4180-84EB-3D2999FCB447}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{83AEA1D8-126C-4D2D-957D-67FA61157895}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{83AEA1D8-126C-4D2D-957D-67FA61157895}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{83AEA1D8-126C-4D2D-957D-67FA61157895}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{83AEA1D8-126C-4D2D-957D-67FA61157895}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B8E3881F-830F-4180-84EB-3D2999FCB447}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B8E3881F-830F-4180-84EB-3D2999FCB447}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B8E3881F-830F-4180-84EB-3D2999FCB447}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B8E3881F-830F-4180-84EB-3D2999FCB447}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

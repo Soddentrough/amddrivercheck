@@ -24,16 +24,20 @@ Write-Host "  MOTHERBOARD, BIOS & CHIPSET DRIVER DIAGNOSTICS" -ForegroundColor M
 Write-Host "========================================================================" -ForegroundColor Magenta
 Write-Host ""
 
-$mb = Get-DcMotherboardAndChipsetHealth
+$gpuHealth = Get-DcGpuDriverHealth
+$mb = Get-DcMotherboardAndChipsetHealth -Gpus @($gpuHealth.Gpus)
 
 # 1. Motherboard & BIOS
 Write-Host "Motherboard & Firmware:" -ForegroundColor Cyan
 Write-Host "  Motherboard : $($mb.MotherboardManufacturer) $($mb.MotherboardProduct) $($mb.MotherboardVersion)" -ForegroundColor White
 $biosAgeNotice = if ($mb.BiosAgeYears) { " ($($mb.BiosAgeYears) years old)" } else { "" }
-$biosColor = if ($mb.IsBiosOutdated) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White }
+$biosColor = if ($mb.IsBiosOutdated -or ($mb.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mb.IsBiosPlatformAdvisory)) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White }
 Write-Host "  BIOS Version: $($mb.BiosVersion) | Released: $($mb.BiosReleaseDate)$biosAgeNotice" -ForegroundColor $biosColor
 if ($mb.IsBiosOutdated) {
     Write-Host "  [!] Notice: BIOS appears to be >3 years old. Consider updating motherboard BIOS if experiencing PCIe link errors, USB dropouts, or RAM instability." -ForegroundColor DarkYellow
+}
+if ($mb.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mb.IsBiosPlatformAdvisory -and $mb.BiosAdvisoryReason) {
+    Write-Host "  [!] Platform Advisory: $($mb.BiosAdvisoryReason)" -ForegroundColor Yellow
 }
 Write-Host ""
 

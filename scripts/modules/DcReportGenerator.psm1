@@ -6,6 +6,226 @@
     for sharing on technical forums, Discord, or developer support tickets.
 #>
 
+function Protect-DcReportText {
+    param([string]$Text)
+    if (-not $Text) { return $Text }
+    $s = $Text
+    if ($env:USERPROFILE) {
+        $s = $s.Replace($env:USERPROFILE, "%USERPROFILE%")
+    }
+    if ($env:DRIVERCHECK_TARGET_USERPROFILE) {
+        $s = $s.Replace($env:DRIVERCHECK_TARGET_USERPROFILE, "%USERPROFILE%")
+    }
+    $s = $s -replace '(?i)[a-zA-Z]:\\Users\\[^\\"<>\r\n]+(?=\\)', '%USERPROFILE%'
+    $s = $s -replace '(?i)[a-zA-Z]:\\Users\\[^\\"<>\r\n\s]+', '%USERPROFILE%'
+    $s = $s -replace '(?i)User:\s*[^\r\n"<>\\]+\\[^\r\n"<>\.]+', 'User: [REDACTED]'
+    $s = $s -replace '\[U:\d+:\d+\]', '[U:1:REDACTED]'
+    return $s
+}
+
+function Get-DcDiscordPlatformExtras {
+    param($Hw, $Telem)
+
+    $ramTags = [System.Collections.Generic.List[string]]::new()
+    if ($Hw -and $Hw.PSObject.Properties['Memory'] -and $Hw.Memory) {
+        if ($Hw.Memory.PSObject.Properties['IsExpoOrXmpActive'] -and $Hw.Memory.IsExpoOrXmpActive) { $ramTags.Add("EXPO/XMP") }
+        if ($Hw.Memory.PSObject.Properties['HasSuboptimalSlotPopulation'] -and $Hw.Memory.HasSuboptimalSlotPopulation) { $ramTags.Add("SUBOPTIMAL SLOTS") }
+        if ($Hw.Memory.PSObject.Properties['HasMismatchedModules'] -and $Hw.Memory.HasMismatchedModules) { $ramTags.Add("MIXED MODULES") }
+    }
+    $ramSuffix = if ($ramTags.Count -gt 0) { " [$($ramTags -join ', ')]" } else { "" }
+
+    $dispParts = [System.Collections.Generic.List[string]]::new()
+    $dispSum = if ($Hw -and $Hw.PSObject.Properties['DisplaySummary'] -and $Hw.DisplaySummary) { $Hw.DisplaySummary } else { $null }
+    $mixedRouting = ($dispSum -and $dispSum.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $dispSum.HasMixedGpuDisplayRouting)
+    if ($Hw -and $Hw.Displays) {
+        foreach ($d in $Hw.Displays) {
+            $riskNotice = if ($d.HasTimingRisk) { " [HAZARD: Scaler/EDID Timing Risk]" } else { "" }
+            $adpNotice = if ($mixedRouting -and $d.PSObject.Properties['AdapterName'] -and $d.AdapterName) {
+                $roleT = if ($d.PSObject.Properties['AdapterIsIntegrated'] -and $d.AdapterIsIntegrated) { "iGPU" } else { "dGPU" }
+                " via $($d.AdapterName) [$roleT]"
+            } else { "" }
+            $dispParts.Add("$($d.Name) ($($d.ActiveResolution)@$($d.ActiveRefreshRate)Hz$adpNotice)$riskNotice")
+        }
+    }
+    $dispTags = [System.Collections.Generic.List[string]]::new()
+    if ($dispSum -and $dispSum.PSObject.Properties['HasRefreshRateMismatch'] -and $dispSum.HasRefreshRateMismatch) { $dispTags.Add("[REFRESH MISMATCH]") }
+    if ($mixedRouting) { $dispTags.Add("[MIXED GPU ROUTING]") }
+    $dispSummary = if ($dispParts.Count -gt 0) { ($dispParts -join '; ') + $(if ($dispTags.Count -gt 0) { " " + ($dispTags -join ' ') } else { "" }) } else { 'None' }
+
+    $acLine = ""
+    $ciCount = if ($Telem -and $Telem.PSObject.Properties['CodeIntegrityBlocks'] -and $Telem.CodeIntegrityBlocks) { @($Telem.CodeIntegrityBlocks).Count } else { 0 }
+    if ($Hw -and $Hw.PSObject.Properties['AntiCheat'] -and $Hw.AntiCheat) {
+        $ac = $Hw.AntiCheat
+        if ($ac.HasKernelAntiCheat -or $ac.HasAntiCheatConflictRisk -or $ciCount -gt 0) {
+            $ciPart = if ($ciCount -gt 0) { " | CodeIntegrity Blocks: $ciCount" } else { "" }
+            $conflictPart = if ($ac.HasAntiCheatConflictRisk) { " [CONFLICT RISK]" } else { "" }
+            $acLine = "Anti-Cheat/Sec: $($ac.Summary)$ciPart$conflictPart`n"
+        }
+    } elseif ($ciCount -gt 0) {
+        $acLine = "Code Integrity: $ciCount blocked driver/DLL load(s)`n"
+    }
+
+    $amdLine = ""
+    if ($Hw -and $Hw.PSObject.Properties['AmdSoftware'] -and $Hw.AmdSoftware) {
+        $amds = $Hw.AmdSoftware
+        if ($amds.HasIssues -or @($amds.ActiveAdrenalinFeatures).Count -gt 0) {
+            $amdLine = "AMD Software:   $($amds.Summary)`n"
+        }
+    }
+
+    return [PSCustomObject]@{
+        RamSuffix      = $ramSuffix
+        DisplaySummary = $dispSummary
+        AntiCheatLine  = $acLine
+        AmdSoftLine    = $amdLine
+    }
+}
+
+function Get-DcDiscordSummaryText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [PSCustomObject]$ReportData
+    )
+
+    $hw = if ($ReportData.PSObject.Properties['HardwareHealth'] -and $ReportData.HardwareHealth) {
+        $ReportData.HardwareHealth
+    } elseif ($ReportData.PSObject.Properties['Hardware'] -and $ReportData.Hardware) {
+        $ReportData.Hardware
+    } else { $null }
+
+    $telem = if ($ReportData.PSObject.Properties['SystemTelemetry'] -and $ReportData.SystemTelemetry) {
+        $ReportData.SystemTelemetry
+    } elseif ($ReportData.PSObject.Properties['Telemetry'] -and $ReportData.Telemetry) {
+        $ReportData.Telemetry
+    } else { $null }
+
+    $discordExtras = Get-DcDiscordPlatformExtras -Hw $hw -Telem $telem
+    $cpuVal = if ($hw -and $hw.Motherboard -and $hw.Motherboard.CpuName) { $hw.Motherboard.CpuName } else { "Standard CPU" }
+    $ramVal = if ($hw -and $hw.Memory -and $hw.Memory.Summary) { "$($hw.Memory.Summary)$($discordExtras.RamSuffix)" } else { "Audited via System" }
+    $primaryDispGpu = if ($hw -and $hw.Gpus -and @($hw.Gpus).Count -gt 0) {
+        (@($hw.Gpus) | Where-Object { -not $_.IsGeneric } | Sort-Object @{ Expression = {
+            $sc = 0
+            if ($_.PSObject.Properties['IsHighBoostCard'] -and $_.IsHighBoostCard) { $sc += 20 }
+            if ($_.Name -match '(?i)\b(RX\s*\d|RTX\s*\d|GTX\s*\d|Radeon\s+PRO|Quadro|Arc\s+[AB]\d|XT\b|XTX\b|Ti\b)') { $sc += 20 }
+            if ($_.Name -match '(?i)^AMD Radeon\(TM\) Graphics$|^AMD Radeon Graphics$|Intel\(R\) UHD|Intel\(R\) HD Graphics|Intel\(R\) Iris') { $sc -= 10 }
+            $sc
+        }; Descending = $true } | Select-Object -First 1)
+    } else { $null }
+    if (-not $primaryDispGpu -and $hw -and $hw.Gpus -and @($hw.Gpus).Count -gt 0) { $primaryDispGpu = @($hw.Gpus)[0] }
+    $rebarVal = if ($hw -and $hw.RebarStatus -and $hw.RebarStatus.Details) { $hw.RebarStatus.Details } else { "N/A" }
+
+    $fastStartupStatusStr = if ($telem -and $telem.FastStartup.FastStartupEnabled) { 'Enabled (Risk)' } else { 'Disabled (Clean)' }
+    $pcieAspmStr = if ($telem -and $telem.PciePowerManagement) { $telem.PciePowerManagement.ACSettingName } else { 'Unknown' }
+    $mbSummaryStr = if ($hw -and $hw.Motherboard) {
+        "$($hw.Motherboard.MotherboardManufacturer) $($hw.Motherboard.MotherboardProduct) (BIOS: $($hw.Motherboard.BiosVersion) - $($hw.Motherboard.BiosReleaseDate))"
+    } else { 'Unknown' }
+    $chipsetSummaryStr = if ($hw -and $hw.Motherboard) {
+        $mb = $hw.Motherboard
+        $statusNotice = if ($mb.IsHealthy) { "Healthy" } else { "Missing: " + ($mb.MissingControllers -join ', ') }
+        "$($mb.Summary) [$statusNotice]"
+    } else { 'Unknown' }
+    $gpuNamesStr = if ($hw -and $hw.Gpus -and $hw.Gpus.Count -gt 0) {
+        ($hw.Gpus | ForEach-Object {
+            $gv = if ($_.PSObject.Properties['DisplayVersion'] -and $_.DisplayVersion) { $_.DisplayVersion } else { "v$($_.DriverVersion)" }
+            $instTag = if ($_.AmdInstallType) { ", $($_.AmdInstallType)" } else { "" }
+            $instDtTag = if ($_.PSObject.Properties['DriverInstallDate'] -and $_.DriverInstallDate -is [datetime]) { ", installed $($_.DriverInstallDate.ToString('yyyy-MM-dd HH:mm'))" } else { "" }
+            "$($_.Name) ($gv$instTag$instDtTag)"
+        }) -join ' | '
+    } else { 'None' }
+    $pnpCountStr = if ($hw -and $hw.PnpIssues) { $hw.PnpIssues.Count } else { 0 }
+    $dispSummaryStr = $discordExtras.DisplaySummary
+    $rogueDriversStr = if ($hw -and $hw.KernelDrivers -and $hw.KernelDrivers.Count -gt 0) {
+        $activeKd = @($hw.KernelDrivers | Where-Object { $_.IsActive -and -not $_.IsDisabled })
+        if ($activeKd.Count -gt 0) { ($activeKd.FileName -join ', ') + " [HAZARD: Auto-Start]" } else { "None Active (Clean)" }
+    } else { 'None (Clean)' }
+
+    $pcieLinkDiscordLine = if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['PcieLinkSummary'] -and $primaryDispGpu.PcieLinkSummary) {
+        $bdfD = if ($primaryDispGpu.PSObject.Properties['PcieBdf'] -and $primaryDispGpu.PcieBdf) { " [BDF $($primaryDispGpu.PcieBdf)]" } else { "" }
+        $degD = if ($primaryDispGpu.PSObject.Properties['IsPcieWidthDegraded'] -and $primaryDispGpu.IsPcieWidthDegraded) { " [WIDTH DEGRADED]" } else { "" }
+        "PCIe Link:      $($primaryDispGpu.PcieLinkSummary)$bdfD$degD`n"
+    } else { "" }
+    $vbiosMsiDiscordParts = [System.Collections.Generic.List[string]]::new()
+    if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['VbiosVersion'] -and $primaryDispGpu.VbiosVersion) { $vbiosMsiDiscordParts.Add("VBIOS: $($primaryDispGpu.VbiosVersion)") }
+    if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['InterruptMode'] -and $primaryDispGpu.InterruptMode -and $primaryDispGpu.InterruptMode -ne 'Unknown') { $vbiosMsiDiscordParts.Add("IRQ: $($primaryDispGpu.InterruptMode)") }
+    $vbiosMsiDiscordLine = if ($vbiosMsiDiscordParts.Count -gt 0) { "VBIOS / IRQ:    $($vbiosMsiDiscordParts -join ' | ')`n" } else { "" }
+    $crashDumpDiscordLine = if ($telem -and $telem.PSObject.Properties['CrashDumpReadiness'] -and $telem.CrashDumpReadiness) {
+        "Crash Dump Cfg: $($telem.CrashDumpReadiness.Summary)`n"
+    } else { "" }
+    $ghostDiscordLine = if ($hw -and $hw.PSObject.Properties['GhostGpuDrivers'] -and @($hw.GhostGpuDrivers).Count -gt 0) {
+        "GPU Residue:    $(@($hw.GhostGpuDrivers) -join ' | ')`n"
+    } else { "" }
+    $gpuAudioDiscordLine = if ($hw -and $hw.PSObject.Properties['GpuAudio'] -and $hw.GpuAudio -and $hw.GpuAudio.HasIssues) {
+        "GPU Audio:      $($hw.GpuAudio.Summary)`n"
+    } else { "" }
+    $suitesDiscordLine = if ($hw -and $hw.PSObject.Properties['HardwareControlSuites'] -and @($hw.HardwareControlSuites).Count -gt 0) {
+        "Control Suites: $((@($hw.HardwareControlSuites) | ForEach-Object { $_.Name }) -join ', ')`n"
+    } else { "" }
+    $multiGpuDiscordLine = if ($hw -and $hw.DualGpuConflict -and $hw.DualGpuDetails) {
+        "Multi-GPU:      CONFLICT - $($hw.DualGpuDetails)`n"
+    } elseif ($hw -and $hw.HybridMultiGpu -and $hw.HybridMultiGpuDetails) {
+        "Multi-GPU:      $($hw.HybridMultiGpuDetails)`n"
+    } else { "" }
+
+    $ulpsStr = if (($hw -and $hw.IsUlpsEnabled) -or ($telem -and $telem.GraphicsDriverSettings -and $telem.GraphicsDriverSettings.IsUlpsEnabled)) { "Enabled (Power Saving Active)" } else { "Disabled" }
+    $hagsStr = if ($telem -and $telem.GraphicsDriverSettings -and $telem.GraphicsDriverSettings.HAGSStatus) { $telem.GraphicsDriverSettings.HAGSStatus } else { "Default" }
+    $tdrDelayStr = if ($telem -and $telem.GraphicsDriverSettings -and $telem.GraphicsDriverSettings.TdrDelay) { "$($telem.GraphicsDriverSettings.TdrDelay)s" } else { "2s (Windows Default)" }
+    $scanRangeDiscord = if ($ReportData.ScanMode -eq "InvestigateResolved") {
+        "Historical Resolution Analysis (Past $($ReportData.IncidentAnchor.LookbackDays) Days)"
+    } elseif ($ReportData.ScanMode -eq "LatestIncident" -and $ReportData.IncidentAnchor) {
+        "Latest Incident (Anchored: $($ReportData.IncidentAnchor.Timestamp.ToString('yyyy-MM-dd HH:mm')) - $($ReportData.IncidentAnchor.AgeDescription))"
+    } elseif ($ReportData.ScanMode -eq "LatestIncidentClean") {
+        "Latest Incident (Past $($ReportData.IncidentAnchor.LookbackDays) Days - Clean)"
+    } elseif ($ReportData.ScanMode -eq "AllIncidents") {
+        "Full Incident History (Past $($ReportData.HoursScanned) Hours)"
+    } else {
+        "Past $($ReportData.HoursScanned) Hours"
+    }
+
+    $secondaryDiscordSection = ""
+    if ($ReportData.PSObject.Properties['SecondaryFindings'] -and $ReportData.SecondaryFindings -and $ReportData.SecondaryFindings.Count -gt 0) {
+        $secDiscordLines = [System.Collections.Generic.List[string]]::new()
+        foreach ($sf in $ReportData.SecondaryFindings) {
+            $secDiscordLines.Add("  * $($sf.Title) :: $($sf.Description) (Source: $($sf.Source))")
+        }
+        $secondaryDiscordSection = "`n`n[Other Recorded Events]`n" + ($secDiscordLines -join "`n")
+    }
+
+    $rawText = "=== DriverCheck Diagnostic Summary ===`n" +
+        "Status:         $($ReportData.RootCauseTitle)`n" +
+        "Severity:       $($ReportData.RootCauseSeverity)`n" +
+        "Timestamp:      $((Get-Date).ToString('yyyy-MM-dd HH:mm'))`n" +
+        "Scan Range:     $scanRangeDiscord`n`n" +
+        "[Summary]`n$($ReportData.RootCauseDescription)" +
+        $secondaryDiscordSection + "`n`n" +
+        "[Hardware & Platform]`n" +
+        "CPU:            $cpuVal`n" +
+        "RAM:            $ramVal`n" +
+        "Motherboard:    $mbSummaryStr`n" +
+        "Chipset:        $chipsetSummaryStr`n" +
+        "GPUs:           $gpuNamesStr`n" +
+        $multiGpuDiscordLine +
+        $pcieLinkDiscordLine +
+        $vbiosMsiDiscordLine +
+        "Resizable BAR:  $rebarVal`n" +
+        "Displays:       $dispSummaryStr`n" +
+        "PCIe ASPM:      $pcieAspmStr`n" +
+        "HAGS / TdrDelay: $hagsStr | TdrDelay: $tdrDelayStr`n" +
+        "ULPS (Power):   $ulpsStr`n" +
+        "Fast Startup:   $fastStartupStatusStr`n" +
+        $crashDumpDiscordLine +
+        "Kernel Drivers: $rogueDriversStr`n" +
+        $ghostDiscordLine +
+        $gpuAudioDiscordLine +
+        $suitesDiscordLine +
+        $discordExtras.AntiCheatLine +
+        $discordExtras.AmdSoftLine +
+        "PnP Issues:     $pnpCountStr`n" +
+        "Crash Dumps:    $($ReportData.Dumps.Count)"
+
+    return (Protect-DcReportText $rawText)
+}
+
 function Export-DcHtmlReport {
     [CmdletBinding()]
     param(
@@ -147,13 +367,31 @@ function Export-DcHtmlReport {
             $mpoInfo = if ($gfx.PSObject.Properties['IsMpoDisabled'] -and $gfx.IsMpoDisabled) { "DWM MPO: Disabled (OverlayTestMode=5)" } else { "DWM MPO: Active (Default)" }
             $telemRows.Add("<div class='alert-card' style='background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);'><strong>&#x1F3AE; Graphics Driver Subsystem:</strong> $hagsInfo | $tdrInfo | $mpoInfo</div>")
         }
+        if ($telem.PSObject.Properties['CrashDumpReadiness'] -and $telem.CrashDumpReadiness) {
+            $cdr = $telem.CrashDumpReadiness
+            $cdrCls = if ($cdr.IsDumpReady) { "background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.25);" } else { "" }
+            $cdrClassAttr = if ($cdr.IsDumpReady) { "alert-card" } else { "alert-card alert-warning" }
+            $cdrIssueTxt = if (@($cdr.Issues).Count -gt 0) { "<br><span style='color:var(--yellow);'>" + (& $enc ($cdr.Issues -join ' | ')) + "</span>" } else { "" }
+            $telemRows.Add("<div class='$cdrClassAttr'$(if ($cdrCls) { " style='$cdrCls'" })><strong>&#x1F4BE; Crash Dump Readiness:</strong> " + (& $enc $cdr.Summary) + "$cdrIssueTxt</div>")
+        }
         foreach ($pcie in $telem.PcieWheaErrors) {
             $hasTelemIssue = $true
-            $telemRows.Add("<div class='alert-card alert-critical'><strong>&#x26A0; PCIe Bus / Riser Error (WHEA Event 17) [$($pcie.TimeCreated)]:</strong> PCI Express Root Port link error detected! Verify GPU PCIe slot seating, disable PCIe power management (ASPM), or bypass PCIe riser cables.</div>")
+            $pcieTarget = if ($pcie.PSObject.Properties['ResolvedDevice'] -and $pcie.ResolvedDevice) {
+                $bStr = if ($pcie.PSObject.Properties['Bdf'] -and $pcie.Bdf) { " [$($pcie.Bdf)]" } else { "" }
+                " | Target: " + (& $enc "$($pcie.ResolvedDevice)$bStr")
+            } else { "" }
+            $telemRows.Add("<div class='alert-card alert-critical'><strong>&#x26A0; PCIe Bus / Riser Error (WHEA Event $($pcie.Id)) [$($pcie.TimeCreated)]$pcieTarget`:</strong> PCI Express Root Port link error detected! Verify GPU PCIe slot seating, test locking PCIe Gen 4 / disabling ASPM, or bypass PCIe riser cables.</div>")
         }
         foreach ($whea in ($telem.WheaErrors | Where-Object { -not $_.IsPcieError })) {
             $hasTelemIssue = $true
-            $telemRows.Add("<div class='alert-card alert-critical'><strong>&#x26A0; WHEA Hardware Error [$($whea.TimeCreated)]:</strong> $($whea.Message)</div>")
+            $wTarget = if ($whea.PSObject.Properties['ResolvedDevice'] -and $whea.ResolvedDevice) { " (" + (& $enc $whea.ResolvedDevice) + ")" } else { "" }
+            $telemRows.Add("<div class='alert-card alert-critical'><strong>&#x26A0; WHEA Hardware Error$wTarget [$($whea.TimeCreated)]:</strong> " + (& $enc $whea.Message) + "</div>")
+        }
+        if ($telem.PSObject.Properties['PlatformPowerEvents'] -and $telem.PlatformPowerEvents -and $telem.PlatformPowerEvents.Count -gt 0) {
+            $hasTelemIssue = $true
+            foreach ($ppe in ($telem.PlatformPowerEvents | Select-Object -First 5)) {
+                $telemRows.Add("<div class='alert-card alert-warning'><strong>&#x26A1; Platform Power / ACPI / PMC [$($ppe.TimeCreated)]:</strong> " + (& $enc $ppe.Message) + "</div>")
+            }
         }
         foreach ($mem in $telem.MemoryExhaustion) {
             $hasTelemIssue = $true
@@ -217,6 +455,12 @@ function Export-DcHtmlReport {
                 $telemRows.Add("<div class='alert-card alert-critical'><strong>&#x1F525; CPU Thermal / VRM Firmware Throttling (Event 37) [$($ct.TimeCreated)]:</strong> $($ct.Message)</div>")
             }
         }
+        if ($telem.PSObject.Properties['CodeIntegrityBlocks'] -and $telem.CodeIntegrityBlocks -and $telem.CodeIntegrityBlocks.Count -gt 0) {
+            $hasTelemIssue = $true
+            foreach ($ci in ($telem.CodeIntegrityBlocks | Select-Object -First 5)) {
+                $telemRows.Add("<div class='alert-card alert-warning'><strong>&#x1F6E1; Windows Code Integrity Block (Event $($ci.Id)) [$($ci.TimeCreated)]:</strong> " + (& $enc "$($ci.BlockedFile) — $($ci.Message)") + "</div>")
+            }
+        }
         foreach ($us in $telem.UnexpectedShutdowns) {
             $hasTelemIssue = $true
             $telemRows.Add("<div class='alert-card alert-warning'><strong>&#x1F50C; Unexpected Shutdown (Event 6008) [$($us.TimeCreated)]:</strong> Previous system shutdown was unexpected.</div>")
@@ -232,21 +476,33 @@ function Export-DcHtmlReport {
         $mb = $hw.Motherboard
         $mbBadge = if ($mb.IsHealthy) { "<span class='badge-healthy'>HEALTHY</span>" } else { "<span class='badge-warning'>ITEMS NOTED</span>" }
         $biosAgeNotice = if ($mb.BiosAgeYears) { " ($($mb.BiosAgeYears) yrs old)" } else { "" }
-        $biosBadge = if ($mb.IsBiosOutdated) { "<span class='badge-warning'>AGING ($($mb.BiosAgeYears) YRS)</span>" } else { "<span class='badge-healthy'>OK</span>" }
+        $biosBadge = if ($mb.IsBiosOutdated) {
+            "<span class='badge-warning'>AGING ($($mb.BiosAgeYears) YRS)</span>"
+        } elseif ($mb.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mb.IsBiosPlatformAdvisory) {
+            "<span class='badge-warning'>BIOS PLATFORM ADVISORY</span>"
+        } else {
+            "<span class='badge-healthy'>OK</span>"
+        }
+
+        $biosAdvHtml = ""
+        if ($mb.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mb.IsBiosPlatformAdvisory -and $mb.BiosAdvisoryReason) {
+            $biosAdvHtml = "<div class='alert-card alert-warning' style='margin-top: 8px;'><strong>&#x26A0; Platform Firmware Advisory:</strong> " + (& $enc $mb.BiosAdvisoryReason) + "</div>"
+        }
 
         $missingHtml = ""
         if ($mb.MissingControllers.Count -gt 0) {
-            $missingList = ($mb.MissingControllers | ForEach-Object { "<li>$_</li>" }) -join ""
+            $missingList = ($mb.MissingControllers | ForEach-Object { "<li>" + (& $enc $_) + "</li>" }) -join ""
             $missingHtml = "<div class='alert-card alert-warning' style='margin-top: 8px;'><strong>&#x26A0; Missing Platform Controllers:</strong><ul style='margin-left: 20px; margin-top: 4px;'>$missingList</ul></div>"
         }
 
         $mbCard = "<div class='card-item'>" +
             "<div class='card-header-row'>" +
-                "<span class='file-name'>&#x1F4DF; $($mb.MotherboardManufacturer) $($mb.MotherboardProduct)</span>" +
+                "<span class='file-name'>&#x1F4DF; " + (& $enc "$($mb.MotherboardManufacturer) $($mb.MotherboardProduct)") + "</span>" +
                 "$mbBadge" +
             "</div>" +
-            "<div><strong>BIOS Version:</strong> $($mb.BiosVersion) (Released: $($mb.BiosReleaseDate)$biosAgeNotice) $biosBadge</div>" +
-            "<div><strong>Platform & Chipset:</strong> $($mb.Summary)</div>" +
+            "<div><strong>BIOS Version:</strong> " + (& $enc $mb.BiosVersion) + " (Released: " + (& $enc $mb.BiosReleaseDate) + "$biosAgeNotice) $biosBadge</div>" +
+            "<div><strong>Platform &amp; Chipset:</strong> " + (& $enc $mb.Summary) + "</div>" +
+            $biosAdvHtml +
             $missingHtml +
         "</div>"
         $mbRows.Add($mbCard)
@@ -257,6 +513,22 @@ function Export-DcHtmlReport {
         foreach ($g in $hw.Gpus) {
             $gpuBadge = if ($g.IsGeneric) { "<span class='badge-critical'>GENERIC ADAPTER</span>" } else { "<span class='badge-healthy'>ACTIVE</span>" }
             $installInfo = if ($g.AmdInstallType) { "<br><span style='font-size: 0.8rem; color: var(--text-muted);'>Type: " + (& $enc $g.AmdInstallType) + "</span>" } else { "" }
+            $pcieInfo = ""
+            if ($g.PSObject.Properties['PcieLinkSummary'] -and $g.PcieLinkSummary) {
+                $bdfTag = if ($g.PSObject.Properties['PcieBdf'] -and $g.PcieBdf) { " [BDF " + (& $enc $g.PcieBdf) + "]" } else { "" }
+                $pcieBadge = if ($g.PSObject.Properties['IsPcieWidthDegraded'] -and $g.IsPcieWidthDegraded) {
+                    " <span class='badge-critical'>WIDTH DEGRADED</span>"
+                } elseif ($g.PSObject.Properties['IsPcieGen5Active'] -and $g.IsPcieGen5Active) {
+                    " <span class='badge-warning'>GEN 5</span>"
+                } else { "" }
+                $pcieInfo = "<br><span style='font-size: 0.8rem; color: var(--text-muted);'>Link: " + (& $enc $g.PcieLinkSummary) + "$bdfTag</span>$pcieBadge"
+            }
+            $vbiosMsiParts = [System.Collections.Generic.List[string]]::new()
+            if ($g.PSObject.Properties['VbiosVersion'] -and $g.VbiosVersion) { $vbiosMsiParts.Add("VBIOS: $($g.VbiosVersion)") }
+            if ($g.PSObject.Properties['InterruptMode'] -and $g.InterruptMode -and $g.InterruptMode -ne 'Unknown') { $vbiosMsiParts.Add("IRQ: $($g.InterruptMode)") }
+            $vbiosMsiInfo = if ($vbiosMsiParts.Count -gt 0) {
+                "<br><span style='font-size: 0.8rem; color: var(--text-muted);'>" + (& $enc ($vbiosMsiParts -join ' | ')) + "</span>"
+            } else { "" }
             $dispVer = if ($g.PSObject.Properties['DisplayVersion'] -and $g.DisplayVersion) { $g.DisplayVersion } else { $g.DriverVersion }
             $pkgDate = if ($g.PSObject.Properties['DriverPackageDate'] -and $g.DriverPackageDate -is [datetime]) {
                 $g.DriverPackageDate.ToString('yyyy-MM-dd')
@@ -270,7 +542,7 @@ function Export-DcHtmlReport {
             } else {
                 (& $enc $pkgDate)
             }
-            $gpuRows.Add("<tr><td><strong>" + (& $enc $g.Name) + "</strong>$installInfo</td><td>" + (& $enc $g.Vendor) + "</td><td>" + (& $enc $dispVer) + "</td><td>$dateCell</td><td>$gpuBadge</td></tr>")
+            $gpuRows.Add("<tr><td><strong>" + (& $enc $g.Name) + "</strong>$installInfo$pcieInfo$vbiosMsiInfo</td><td>" + (& $enc $g.Vendor) + "</td><td>" + (& $enc $dispVer) + "</td><td>$dateCell</td><td>$gpuBadge</td></tr>")
         }
     }
 
@@ -314,7 +586,19 @@ function Export-DcHtmlReport {
                 $reasons = if ($disp.RiskReasons) { $disp.RiskReasons -join ' | ' } else { "High pixel clock / bloated vertical blanking exceeds budget scaler thresholds." }
                 $alertBox = "<div class='alert-card alert-critical' style='margin-top: 8px;'><strong>&#x26A0; EDID timing heuristic matched (not an observed fault):</strong> $reasons</div>"
             }
-            $displayRows.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F5A5; $($disp.Name)</span>$dispStatusBadge</div><div>Connection: <strong>$($disp.Connection)</strong> | Active Mode: <strong>$($disp.ActiveResolution) @ $($disp.ActiveRefreshRate) Hz</strong></div>$timingDetails$alertBox</div>")
+            $connGpuStr = ""
+            if ($disp.PSObject.Properties['AdapterName'] -and $disp.AdapterName) {
+                $iTag = if ($disp.PSObject.Properties['AdapterIsIntegrated'] -and $disp.AdapterIsIntegrated) { " (Integrated GPU)" } else { "" }
+                $connGpuStr = " | GPU: <strong>" + (& $enc "$($disp.AdapterName)$iTag") + "</strong>"
+            }
+            $displayRows.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F5A5; $($disp.Name)</span>$dispStatusBadge</div><div>Connection: <strong>$($disp.Connection)</strong> | Active Mode: <strong>$($disp.ActiveResolution) @ $($disp.ActiveRefreshRate) Hz</strong>$connGpuStr</div>$timingDetails$alertBox</div>")
+        }
+        $dispSum = if ($hw.PSObject.Properties['DisplaySummary'] -and $hw.DisplaySummary) { $hw.DisplaySummary } else { $null }
+        if ($dispSum -and $dispSum.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $dispSum.HasMixedGpuDisplayRouting -and $dispSum.MixedGpuRoutingDetails) {
+            $displayRows.Add("<div class='alert-card alert-warning'><strong>&#x26A0; Mixed GPU Display Routing:</strong> " + (& $enc $dispSum.MixedGpuRoutingDetails) + "</div>")
+        }
+        if ($dispSum -and $dispSum.PSObject.Properties['HasRefreshRateMismatch'] -and $dispSum.HasRefreshRateMismatch -and $dispSum.RefreshRateMismatchDetails) {
+            $displayRows.Add("<div class='alert-card alert-warning'><strong>&#x2139; Multi-Monitor Refresh Rate Mismatch:</strong> " + (& $enc $dispSum.RefreshRateMismatchDetails) + "</div>")
         }
     } else {
         $displayRows.Add("<div class='empty-state'>&#x2705; Connected displays report standard compliant timings.</div>")
@@ -354,8 +638,9 @@ function Export-DcHtmlReport {
         $networkRows.Add("<div class='empty-state'>&#x2705; Network adapters reporting normal status.</div>")
     }
 
+    $htmlExtras = Get-DcDiscordPlatformExtras -Hw $hw -Telem $telem
     $cpuVal = if ($hw -and $hw.Motherboard -and $hw.Motherboard.CpuName) { $hw.Motherboard.CpuName } else { "Standard CPU" }
-    $ramVal = if ($hw -and $hw.Memory -and $hw.Memory.Summary) { $hw.Memory.Summary } else { "Audited via System" }
+    $ramVal = if ($hw -and $hw.Memory -and $hw.Memory.Summary) { "$($hw.Memory.Summary)$($htmlExtras.RamSuffix)" } else { "Audited via System" }
     $primaryDispGpu = if ($hw -and $hw.Gpus -and @($hw.Gpus).Count -gt 0) {
         (@($hw.Gpus) | Where-Object { -not $_.IsGeneric } | Sort-Object @{ Expression = {
             $sc = 0
@@ -399,16 +684,33 @@ function Export-DcHtmlReport {
         $multiGpuNoticeHtml = "<div class='alert-card alert-warning' style='margin-top: 8px;'><strong>&#x2139; Multi-GPU Configuration:</strong> $($hw.HybridMultiGpuDetails)</div>"
     }
     $pnpCountStr = if ($hw -and $hw.PnpIssues) { $hw.PnpIssues.Count } else { 0 }
-    $dispSummaryStr = if ($hw -and $hw.Displays) {
-        ($hw.Displays | ForEach-Object {
-            $riskNotice = if ($_.HasTimingRisk) { " [HAZARD: Scaler/EDID Timing Risk]" } else { "" }
-            "$($_.Name) ($($_.ActiveResolution)@$($_.ActiveRefreshRate)Hz)$riskNotice"
-        }) -join '; '
-    } else { 'None' }
+    $dispSummaryStr = $htmlExtras.DisplaySummary
     $rogueDriversStr = if ($hw -and $hw.KernelDrivers -and $hw.KernelDrivers.Count -gt 0) {
         $activeKd = @($hw.KernelDrivers | Where-Object { $_.IsActive -and -not $_.IsDisabled })
         if ($activeKd.Count -gt 0) { ($activeKd.FileName -join ', ') + " [HAZARD: Auto-Start]" } else { "None Active (Clean)" }
     } else { 'None (Clean)' }
+
+    $pcieLinkDiscordLine = if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['PcieLinkSummary'] -and $primaryDispGpu.PcieLinkSummary) {
+        $bdfD = if ($primaryDispGpu.PSObject.Properties['PcieBdf'] -and $primaryDispGpu.PcieBdf) { " [BDF $($primaryDispGpu.PcieBdf)]" } else { "" }
+        $degD = if ($primaryDispGpu.PSObject.Properties['IsPcieWidthDegraded'] -and $primaryDispGpu.IsPcieWidthDegraded) { " [WIDTH DEGRADED]" } else { "" }
+        "PCIe Link:      $($primaryDispGpu.PcieLinkSummary)$bdfD$degD`n"
+    } else { "" }
+    $vbiosMsiDiscordParts = [System.Collections.Generic.List[string]]::new()
+    if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['VbiosVersion'] -and $primaryDispGpu.VbiosVersion) { $vbiosMsiDiscordParts.Add("VBIOS: $($primaryDispGpu.VbiosVersion)") }
+    if ($primaryDispGpu -and $primaryDispGpu.PSObject.Properties['InterruptMode'] -and $primaryDispGpu.InterruptMode -and $primaryDispGpu.InterruptMode -ne 'Unknown') { $vbiosMsiDiscordParts.Add("IRQ: $($primaryDispGpu.InterruptMode)") }
+    $vbiosMsiDiscordLine = if ($vbiosMsiDiscordParts.Count -gt 0) { "VBIOS / IRQ:    $($vbiosMsiDiscordParts -join ' | ')`n" } else { "" }
+    $crashDumpDiscordLine = if ($telem -and $telem.PSObject.Properties['CrashDumpReadiness'] -and $telem.CrashDumpReadiness) {
+        "Crash Dump Cfg: $($telem.CrashDumpReadiness.Summary)`n"
+    } else { "" }
+    $ghostDiscordLine = if ($hw -and $hw.PSObject.Properties['GhostGpuDrivers'] -and @($hw.GhostGpuDrivers).Count -gt 0) {
+        "GPU Residue:    $(@($hw.GhostGpuDrivers) -join ' | ')`n"
+    } else { "" }
+    $gpuAudioDiscordLine = if ($hw -and $hw.PSObject.Properties['GpuAudio'] -and $hw.GpuAudio -and $hw.GpuAudio.HasIssues) {
+        "GPU Audio:      $($hw.GpuAudio.Summary)`n"
+    } else { "" }
+    $suitesDiscordLine = if ($hw -and $hw.PSObject.Properties['HardwareControlSuites'] -and @($hw.HardwareControlSuites).Count -gt 0) {
+        "Control Suites: $((@($hw.HardwareControlSuites) | ForEach-Object { $_.Name }) -join ', ')`n"
+    } else { "" }
 
     $ulpsStr = if (($hw -and $hw.IsUlpsEnabled) -or ($telem -and $telem.GraphicsDriverSettings -and $telem.GraphicsDriverSettings.IsUlpsEnabled)) { "Enabled (Power Saving Active)" } else { "Disabled" }
     $hagsStr = if ($telem -and $telem.GraphicsDriverSettings -and $telem.GraphicsDriverSettings.HAGSStatus) { $telem.GraphicsDriverSettings.HAGSStatus } else { "Default" }
@@ -561,13 +863,21 @@ function Export-DcHtmlReport {
         "Chipset:        $chipsetSummaryStr`n" +
         "GPUs:           $gpuNamesStr`n" +
         $multiGpuDiscordLine +
+        $pcieLinkDiscordLine +
+        $vbiosMsiDiscordLine +
         "Resizable BAR:  $rebarVal`n" +
         "Displays:       $dispSummaryStr`n" +
         "PCIe ASPM:      $pcieAspmStr`n" +
         "HAGS / TdrDelay: $hagsStr | TdrDelay: $tdrDelayStr`n" +
         "ULPS (Power):   $ulpsStr`n" +
         "Fast Startup:   $fastStartupStatusStr`n" +
+        $crashDumpDiscordLine +
         "Kernel Drivers: $rogueDriversStr`n" +
+        $ghostDiscordLine +
+        $gpuAudioDiscordLine +
+        $suitesDiscordLine +
+        $htmlExtras.AntiCheatLine +
+        $htmlExtras.AmdSoftLine +
         "PnP Issues:     $pnpCountStr`n" +
         "Crash Dumps:    $($ReportData.Dumps.Count)"
 
@@ -1269,7 +1579,11 @@ function Export-DcHtmlReport {
     } else {
         foreach ($we in ($wheaList | Select-Object -First 10)) {
             $wTs = if ($we.TimeCreated -is [datetime]) { $we.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') } else { 'unknown' }
-            $parts.Add("                <div class='alert-card alert-critical' style='margin-top:8px;'>[$wTs] Event $($we.Id) ($($we.Level)): " + (& $enc $we.Message) + "</div>")
+            $weTarget = if ($we.PSObject.Properties['ResolvedDevice'] -and $we.ResolvedDevice) {
+                $weBdf = if ($we.PSObject.Properties['Bdf'] -and $we.Bdf) { " [$($we.Bdf)]" } else { "" }
+                " -> " + (& $enc "$($we.ResolvedDevice)$weBdf")
+            } else { "" }
+            $parts.Add("                <div class='alert-card alert-critical' style='margin-top:8px;'>[$wTs] Event $($we.Id) ($($we.Level))$weTarget`: " + (& $enc $we.Message) + "</div>")
         }
     }
     $parts.Add("                </div>")
@@ -1285,6 +1599,102 @@ function Export-DcHtmlReport {
     $parts.Add("                <div>" + ($driverRows -join "`n") + "</div>")
     $parts.Add("                <div>" + ($pnpRows -join "`n") + "</div>")
     $parts.Add("            </div>")
+
+    # Platform Diagnostics Cards: Crash Dump Readiness, GPU Audio & Vulkan/Migration Residue, Active Control Suites
+    $extraHwCards = [System.Collections.Generic.List[string]]::new()
+    if ($telem -and $telem.PSObject.Properties['CrashDumpReadiness'] -and $telem.CrashDumpReadiness) {
+        $cdr = $telem.CrashDumpReadiness
+        $cdrBadge = if ($cdr.IsDumpReady) { "<span class='badge-healthy'>READY</span>" } else { "<span class='badge-warning'>NOT READY</span>" }
+        $cdrIssues = if (@($cdr.Issues).Count -gt 0) { "<div class='alert-card alert-warning' style='margin-top:8px;'>" + (& $enc ($cdr.Issues -join ' | ')) + "</div>" } else { "" }
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F4BE; Crash Dump Readiness</span>$cdrBadge</div><div style='font-size:0.88rem;'>" + (& $enc $cdr.Summary) + "</div>$cdrIssues</div>")
+    }
+
+    $vkAudioItems = [System.Collections.Generic.List[string]]::new()
+    $vkAudioBadge = "<span class='badge-healthy'>CLEAN</span>"
+    if ($hw -and $hw.PSObject.Properties['GpuAudio'] -and $hw.GpuAudio) {
+        if ($hw.GpuAudio.HasIssues) { $vkAudioBadge = "<span class='badge-critical'>AUDIO ERROR</span>" }
+        $vkAudioItems.Add("<div><strong>GPU HDMI/DP Audio:</strong> " + (& $enc $hw.GpuAudio.Summary) + "</div>")
+    }
+    if ($hw -and $hw.PSObject.Properties['VulkanLayers'] -and $hw.VulkanLayers) {
+        $vk = $hw.VulkanLayers
+        if ($vk.HasIssues -and $vkAudioBadge -eq "<span class='badge-healthy'>CLEAN</span>") { $vkAudioBadge = "<span class='badge-warning'>RESIDUE</span>" }
+        $vkAudioItems.Add("<div><strong>Vulkan Layers:</strong> $($vk.EnabledCount) enabled (Cross-vendor: $($vk.CrossVendorLayers.Count), Missing JSON: $($vk.MissingFileLayers.Count))</div>")
+        foreach ($cv in @($vk.CrossVendorLayers)) {
+            $vkAudioItems.Add("<div class='alert-card alert-warning' style='margin-top:6px;'><strong>Cross-vendor Vulkan layer:</strong> " + (& $enc "$($cv.Name) [$($cv.Vendor), $($cv.Scope)] -> $($cv.Path)") + "</div>")
+        }
+        foreach ($mf in @($vk.MissingFileLayers)) {
+            $vkAudioItems.Add("<div class='alert-card alert-warning' style='margin-top:6px;'><strong>Missing Vulkan layer JSON:</strong> " + (& $enc "$($mf.Path) [$($mf.Scope)]") + "</div>")
+        }
+    }
+    if ($hw -and $hw.PSObject.Properties['GhostGpuDrivers'] -and @($hw.GhostGpuDrivers).Count -gt 0) {
+        $vkAudioBadge = "<span class='badge-warning'>RESIDUE</span>"
+        foreach ($gd in @($hw.GhostGpuDrivers)) {
+            $vkAudioItems.Add("<div class='alert-card alert-warning' style='margin-top:6px;'>" + (& $enc $gd) + "</div>")
+        }
+    }
+    if ($vkAudioItems.Count -gt 0) {
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F50A; GPU Audio, Vulkan Layers &amp; Driver Residue</span>$vkAudioBadge</div>" + ($vkAudioItems -join "") + "</div>")
+    }
+
+    if ($hw -and $hw.PSObject.Properties['HardwareControlSuites'] -and @($hw.HardwareControlSuites).Count -gt 0) {
+        $suiteRowsHtml = (@($hw.HardwareControlSuites) | ForEach-Object {
+            "<li><strong>" + (& $enc $_.Name) + ":</strong> " + (& $enc $_.Note) + "</li>"
+        }) -join ""
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x2699; Active Hardware Control &amp; Monitoring Suites</span><span class='badge-neutral'>OBSERVED</span></div><ul class='guidance-list'>$suiteRowsHtml</ul></div>")
+    }
+
+    if ($hw -and $hw.PSObject.Properties['Memory'] -and $hw.Memory) {
+        $mem = $hw.Memory
+        $memBadge = if (($mem.PSObject.Properties['HasSuboptimalSlotPopulation'] -and $mem.HasSuboptimalSlotPopulation) -or ($mem.PSObject.Properties['HasMismatchedModules'] -and $mem.HasMismatchedModules)) {
+            "<span class='badge-warning'>CHECK SLOTS / KIT</span>"
+        } elseif ($mem.PSObject.Properties['IsExpoOrXmpActive'] -and $mem.IsExpoOrXmpActive) {
+            "<span class='badge-neutral'>EXPO / XMP</span>"
+        } else {
+            "<span class='badge-healthy'>OK</span>"
+        }
+        $memRowsHtml = ""
+        if ($mem.PSObject.Properties['Modules'] -and @($mem.Modules).Count -gt 0) {
+            $mTr = (@($mem.Modules) | ForEach-Object {
+                "<tr><td>" + (& $enc $_.DeviceLocator) + "</td><td>$($_.CapacityGb) GB</td><td>$($_.ConfiguredSpeed) / $($_.Speed) MT/s</td><td>" + (& $enc $_.PartNumber) + "</td></tr>"
+            }) -join ""
+            $memRowsHtml = "<table><thead><tr><th>Slot</th><th>Size</th><th>Speed (Cfg/Max)</th><th>Part Number</th></tr></thead><tbody>$mTr</tbody></table>"
+        }
+        $memAlerts = [System.Collections.Generic.List[string]]::new()
+        if ($mem.PSObject.Properties['StabilityNotes'] -and $mem.StabilityNotes) {
+            foreach ($sn in @($mem.StabilityNotes)) {
+                $memAlerts.Add("<div class='alert-card alert-warning' style='margin-top:6px;'>" + (& $enc $sn) + "</div>")
+            }
+        }
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F9E0; Memory Configuration &amp; DIMM Slots</span>$memBadge</div><div style='font-size:0.88rem;'>" + (& $enc $mem.Summary) + "</div>$memRowsHtml$($memAlerts -join '')</div>")
+    }
+
+    if ($hw -and $hw.PSObject.Properties['AntiCheat'] -and $hw.AntiCheat) {
+        $ac = $hw.AntiCheat
+        $ciList = if ($telem -and $telem.PSObject.Properties['CodeIntegrityBlocks'] -and $telem.CodeIntegrityBlocks) { @($telem.CodeIntegrityBlocks) } else { @() }
+        $acBadge = if ($ac.HasAntiCheatConflictRisk -or $ciList.Count -gt 0) { "<span class='badge-warning'>REVIEW</span>" } else { "<span class='badge-healthy'>CLEAN</span>" }
+        $acAlerts = [System.Collections.Generic.List[string]]::new()
+        foreach ($aci in @($ac.Issues)) {
+            $acAlerts.Add("<div class='alert-card alert-warning' style='margin-top:6px;'>" + (& $enc $aci) + "</div>")
+        }
+        foreach ($ci in ($ciList | Select-Object -First 4)) {
+            $acAlerts.Add("<div class='alert-card alert-warning' style='margin-top:6px;'><strong>Code Integrity Block ($($ci.Id)):</strong> " + (& $enc "$($ci.BlockedFile) — $($ci.Message)") + "</div>")
+        }
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x1F6E1; Anti-Cheat, Secure Boot &amp; Code Integrity</span>$acBadge</div><div style='font-size:0.88rem;'>" + (& $enc $ac.Summary) + "</div>$($acAlerts -join '')</div>")
+    }
+
+    if ($hw -and $hw.PSObject.Properties['AmdSoftware'] -and $hw.AmdSoftware -and ($hw.AmdSoftware.HasIssues -or @($hw.AmdSoftware.ActiveAdrenalinFeatures).Count -gt 0)) {
+        $amds = $hw.AmdSoftware
+        $amdBadge = if ($amds.HasIssues) { "<span class='badge-warning'>ISSUES NOTED</span>" } else { "<span class='badge-neutral'>OBSERVED</span>" }
+        $amdAlerts = [System.Collections.Generic.List[string]]::new()
+        foreach ($amdi in @($amds.Issues)) {
+            $amdAlerts.Add("<div class='alert-card alert-warning' style='margin-top:6px;'>" + (& $enc $amdi) + "</div>")
+        }
+        $extraHwCards.Add("<div class='card-item'><div class='card-header-row'><span class='file-name'>&#x2699; AMD Software &amp; Ryzen Master Services</span>$amdBadge</div><div style='font-size:0.88rem;'>" + (& $enc $amds.Summary) + "</div>$($amdAlerts -join '')</div>")
+    }
+
+    if ($extraHwCards.Count -gt 0) {
+        $parts.Add("            <div class='hw-grid' style='margin-top:10px;'>" + ($extraHwCards -join "`n") + "</div>")
+    }
     $parts.Add("        </div>") # end hardware
 
     # RAW DUMPS & LOGS SECTION
@@ -1300,7 +1710,7 @@ function Export-DcHtmlReport {
     $parts.Add("            <div style='display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;'><strong>Share Summary for Discord / Reddit / Tech Support</strong><button type='button' class='btn btn-primary' onclick='copyDiscordSummary()'>Copy to Clipboard</button></div>")
     $parts.Add("            <textarea id='discordSummaryBox' readonly onclick='this.select()'>" + (& $enc $discordText) + "</textarea>")
     $parts.Add("        </div>")
-    $parts.Add("        <footer>DriverCheck Diagnostic Suite v4.5.0 &middot; Evidence-Based Crash &amp; Driver Analysis</footer>")
+    $parts.Add("        <footer>DriverCheck Diagnostic Suite v5.0.0 &middot; Evidence-Based Crash &amp; Driver Analysis</footer>")
     $parts.Add("    </div>")
     $parts.Add("    <div class='toast' id='toast'></div>")
 
@@ -1412,13 +1822,7 @@ function Export-DcHtmlReport {
     $fullHtml = $parts -join "`r`n"
 
     # Global Privacy Pass: Redact user directory paths, Windows User identifiers, and SteamID identifiers
-    if ($env:USERPROFILE) {
-        $fullHtml = $fullHtml.Replace($env:USERPROFILE, "%USERPROFILE%")
-    }
-    $fullHtml = $fullHtml -replace '(?i)[a-zA-Z]:\\Users\\[^\\"<>\r\n]+(?=\\)', '%USERPROFILE%'
-    $fullHtml = $fullHtml -replace '(?i)[a-zA-Z]:\\Users\\[^\\"<>\r\n\s]+', '%USERPROFILE%'
-    $fullHtml = $fullHtml -replace '(?i)User:\s*[^\r\n"<>\\]+\\[^\r\n"<>\.]+', 'User: [REDACTED]'
-    $fullHtml = $fullHtml -replace '\[U:\d+:\d+\]', '[U:1:REDACTED]'
+    $fullHtml = Protect-DcReportText $fullHtml
 
     [System.IO.File]::WriteAllText($OutputPath, $fullHtml, [System.Text.Encoding]::UTF8)
     return $OutputPath
@@ -1532,4 +1936,4 @@ function Export-DcSupportBundle {
     }
 }
 
-Export-ModuleMember -Function Export-DcHtmlReport, Export-DcSupportBundle
+Export-ModuleMember -Function Export-DcHtmlReport, Export-DcSupportBundle, Get-DcDiscordSummaryText, Protect-DcReportText

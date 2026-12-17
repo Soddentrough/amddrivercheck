@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DriverCheck — Game &amp; PC Crash Troubleshooter</title>
+    <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+    <div class="app-shell">
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        <path d="m9 12 2 2 4-4"></path>
+                    </svg>
+                </div>
+                <div>
+                    <div class="brand-title">DriverCheck <span class="ver-tag">v5.0</span></div>
+                    <div class="brand-sub" id="subtitleText">PC &amp; Game Crash Diagnostics</div>
+                </div>
+            </div>
+
+            <div class="topbar-status">
+                <span class="pill pill-neutral" id="privBadge" title="Current privilege mode">Checking...</span>
+                <span class="pill pill-neutral" id="windbgBadge" title="WinDbg / CDB debugger availability">WinDbg: ...</span>
+                <button type="button" class="btn btn-xs btn-amber hidden" id="installWindbgTopBtn">Install WinDbg</button>
+            </div>
+
+            <div class="topbar-actions">
+                <select id="scanModeSelect" class="select-input" aria-label="Scan Mode">
+                    <option value="latest">Latest Crash (Fast)</option>
+                    <option value="history">Full 30-Day History</option>
+                </select>
+                <button type="button" class="btn btn-primary" id="fullScanBtn">
+                    <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    Full Scan (Admin)
+                </button>
+                <button type="button" class="btn" id="quickScanBtn">Quick Scan</button>
+                <div class="divider-v"></div>
+                <button type="button" class="btn" id="copySummaryBtn" disabled>Copy Summary</button>
+                <button type="button" class="btn" id="exportZipBtn" disabled>Support ZIP</button>
+                <button type="button" class="btn" id="openHtmlBtn" disabled>Open HTML</button>
+                <button type="button" class="btn btn-icon-only" id="themeBtn" title="Toggle Dark/Light Theme">Theme</button>
+            </div>
+        </header>
+
+        <div class="workspace">
+            <aside class="sidebar">
+                <nav class="side-nav" aria-label="Diagnostic Views">
+                    <button type="button" class="nav-btn active" data-tab="overview">
+                        <span>Verdict &amp; Overview</span>
+                    </button>
+                    <button type="button" class="nav-btn" data-tab="forensics">
+                        <span>Timeline &amp; Forensics</span>
+                        <span class="nav-count" id="countForensics">0</span>
+                    </button>
+                    <button type="button" class="nav-btn" data-tab="hardware">
+                        <span>Hardware &amp; Drivers</span>
+                    </button>
+                    <button type="button" class="nav-btn" data-tab="fixes">
+                        <span>Fixes &amp; Rollback</span>
+                        <span class="nav-count" id="countBackups">0</span>
+                    </button>
+                    <button type="button" class="nav-btn" data-tab="logs">
+                        <span>Dumps &amp; Raw Logs</span>
+                        <span class="nav-count" id="countDumps">0</span>
+                    </button>
+                    <button type="button" class="nav-btn" data-tab="history">
+                        <span>Scan History</span>
+                        <span class="nav-count" id="countHistory">0</span>
+                    </button>
+                </nav>
+
+                <div class="sidebar-footer">
+                    <div class="privacy-card">
+                        <div class="privacy-title">100% Local &amp; Private</div>
+                        <p>Nothing leaves your PC. Exports automatically redact usernames, Wi-Fi SSIDs, and Steam IDs.</p>
+                    </div>
+                    <button type="button" class="btn btn-xs btn-block" id="openReportsFolderBtn">Open Reports Folder</button>
+                </div>
+            </aside>
+
+            <main class="main-content" id="mainContent">
+                <!-- Landing / Empty State -->
+                <section id="landingView" class="landing-view">
+                    <div class="landing-hero">
+                        <h1>Find out why your PC or game crashed — in plain English.</h1>
+                        <p class="landing-lead">
+                            DriverCheck inspects Windows crash dumps, GPU driver timeouts (TDR 4101), game engine logs,
+                            WHEA hardware errors, and driver configurations, then tells you what failed and what you can safely ignore.
+                        </p>
+
+                        <div class="landing-cta-row">
+                            <button type="button" class="btn btn-primary btn-lg" id="landingFullScanBtn">
+                                <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                                Run Full Scan (Recommended · Admin)
+                            </button>
+                            <button type="button" class="btn btn-lg" id="landingQuickScanBtn">Run Quick Scan (No Admin)</button>
+                        </div>
+
+                        <div class="landing-notice" id="landingNotice"></div>
+                    </div>
+
+                    <div class="landing-grid">
+                        <div class="info-card">
+                            <div class="info-card-title">Why Admin Helps</div>
+                            <p>Windows protects <code>C:\Windows\Minidump</code>, <code>LiveKernelReports</code>, and NVMe SMART counters. Full Scan elevates only the collector step while keeping your user Steam and game logs intact.</p>
+                        </div>
+                        <div class="info-card">
+                            <div class="info-card-title">Instant BSOD Decoding</div>
+                            <p>Built-in <code>PAGEDU64</code> parser reads Blue Screen stop codes, parameters, and crash timestamps offline — and optional WinDbg adds full driver call stacks.</p>
+                        </div>
+                        <div class="info-card">
+                            <div class="info-card-title">Safe Backed-Up Fixes</div>
+                            <p>Diagnostic scans are strictly read-only. Every system tweak automatically saves a restore snapshot under <code>%LOCALAPPDATA%\DriverCheck\Backups</code>.</p>
+                        </div>
+                    </div>
+
+                    <div id="landingRecentHistory" class="card-block hidden"></div>
+                </section>
+
+                <!-- Tab Views -->
+                <section id="tab-overview" class="tab-panel hidden"></section>
+                <section id="tab-forensics" class="tab-panel hidden"></section>
+                <section id="tab-hardware" class="tab-panel hidden"></section>
+                <section id="tab-fixes" class="tab-panel hidden"></section>
+                <section id="tab-logs" class="tab-panel hidden"></section>
+                <section id="tab-history" class="tab-panel hidden"></section>
+            </main>
+        </div>
+    </div>
+
+    <!-- Scan Progress Overlay -->
+    <div id="scanOverlay" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card progress-modal">
+            <div class="modal-header">
+                <h2 id="progressTitle">Running Crash Diagnostics...</h2>
+                <span class="mono-muted" id="progressElapsed">0s</span>
+            </div>
+            <div class="stepper" id="progressStepper">
+                <div class="step-item" data-stage="1"><span class="step-dot">1</span><span>Crash Dumps</span></div>
+                <div class="step-item" data-stage="2"><span class="step-dot">2</span><span>Game &amp; Steam Logs</span></div>
+                <div class="step-item" data-stage="3"><span class="step-dot">3</span><span>Windows Events</span></div>
+                <div class="step-item" data-stage="4"><span class="step-dot">4</span><span>Hardware &amp; Forensics</span></div>
+                <div class="step-item" data-stage="5"><span class="step-dot">5</span><span>Report</span></div>
+            </div>
+            <div class="progress-bar-track">
+                <div class="progress-bar-fill" id="progressBarFill" style="width: 10%;"></div>
+            </div>
+            <div class="progress-label" id="progressLabel">Starting diagnostic engine...</div>
+            <div class="progress-detail mono-muted" id="progressDetail"></div>
+            <div class="modal-actions">
+                <button type="button" class="btn" id="cancelScanBtn">Cancel Scan</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirm Remediation / Restore Modal -->
+    <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="confirmTitle">Confirm Action</h2>
+                <span class="pill pill-amber hidden" id="confirmAdminBadge">Requires Admin</span>
+            </div>
+            <p id="confirmSummary" class="confirm-summary"></p>
+            <div class="confirm-box">
+                <div class="confirm-box-label">Exact Changes</div>
+                <div id="confirmChanges"></div>
+            </div>
+            <div id="confirmBackupNote" class="callout-ok-inline hidden">
+                An automatic restore snapshot will be created before applying this change.
+            </div>
+            <label id="confirmUlpsRow" class="checkbox-row hidden">
+                <input type="checkbox" id="confirmUlpsCheckbox" />
+                <span>Also disable AMD ULPS (temporary wake-hang workaround; increases idle GPU power)</span>
+            </label>
+            <div class="modal-actions">
+                <button type="button" class="btn" id="confirmCancelBtn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="confirmProceedBtn">Apply</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <script src="app.js"></script>
+</body>
+</html>

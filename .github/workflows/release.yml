@@ -1,4 +1,4 @@
-name: Build & Release Portable ZIP
+name: Build & Release DriverCheck Desktop App & Portable ZIP
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. 4.5.0)'
+        description: 'Release version tag (e.g. 5.0.0)'
         required: true
-        default: '4.5.0'
+        default: '5.0.0'
 
 jobs:
   build-release:
@@ -21,11 +21,21 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install Inno Setup 6
+        shell: powershell
+        run: |
+          choco install innosetup -y --no-progress
+
       - name: Validate PowerShell Script Syntax (AST Parser)
         shell: powershell
         run: |
           $errFound = $false
-          Get-ChildItem -Recurse -Include *.ps1,*.psm1 | ForEach-Object {
+          Get-ChildItem -Recurse -Include *.ps1,*.psm1 | Where-Object { $_.FullName -notmatch '\\(app|dist)\\' } | ForEach-Object {
             $errs = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errs)
             if ($errs) {
@@ -39,41 +49,81 @@ jobs:
           }
           Write-Host "All scripts parsed successfully with zero syntax errors." -ForegroundColor Green
 
-      - name: Build Distributable Release Package
+      - name: Verify Script Delimiters & Parameter Syntax
+        shell: powershell
+        run: |
+          python scripts/verify_scripts.py
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "verify_scripts.py failed."
+            exit 1
+          }
+
+      - name: Run PowerShell Unit Tests
+        shell: powershell
+        run: |
+          $res = Invoke-Pester -Script .\tests\PlatformDiagnostics.Tests.ps1, .\tests\AppIntegration.Tests.ps1 -PassThru
+          if (-not $res -or $res.FailedCount -gt 0) {
+            Write-Error "PowerShell unit tests failed ($($res.FailedCount) failure(s))."
+            exit 1
+          }
+
+      - name: Run .NET Unit Tests
+        shell: powershell
+        run: |
+          dotnet test app\DriverCheck.sln -c Release
+
+      - name: Build Distributable Release Package & Installer
         shell: powershell
         run: |
           $ver = "${{ github.event.inputs.version }}"
           if (-not $ver) {
             $ver = "${{ github.ref_name }}".TrimStart('v')
           }
-          if (-not $ver) { $ver = "4.5.0" }
+          if (-not $ver) { $ver = "5.0.0" }
           .\build-release.ps1 -Version $ver
 
-      - name: Compute Release Checksum
+      - name: Compute Release Checksums
         id: checksum
         shell: powershell
         run: |
           $zip = Get-ChildItem dist\*.zip | Select-Object -First 1
           $hash = (Get-FileHash -Path $zip.FullName -Algorithm SHA256).Hash
-          echo "ZIP_PATH=$($zip.FullName)" >> $env:GITHUB_OUTPUT
           echo "ZIP_NAME=$($zip.Name)" >> $env:GITHUB_OUTPUT
-          echo "SHA256=$hash" >> $env:GITHUB_OUTPUT
-          Write-Host "Release Asset: $($zip.Name) (SHA256: $hash)"
+          echo "ZIP_SHA256=$hash" >> $env:GITHUB_OUTPUT
+
+          $exe = Get-ChildItem dist\DriverCheck-Setup-*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) {
+            $exeHash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash
+            echo "EXE_NAME=$($exe.Name)" >> $env:GITHUB_OUTPUT
+            echo "EXE_SHA256=$exeHash" >> $env:GITHUB_OUTPUT
+          }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.exe
           name: DriverCheck ${{ github.ref_name }}
           body: |
             ## Automated Game & System Crash Diagnostic Suite
 
-            ### 🚀 Download & Run
-            1. Download **`${{ steps.checksum.outputs.ZIP_NAME }}`** below.
-            2. Extract all files to a folder.
-            3. Double-click **`Run-Diagnostics.bat`** to start the interactive scan and open your HTML report.
+            ### What's New in v5.0.0
+            - **Desktop App (`DriverCheck.exe`) & Windows Installer (`DriverCheck-Setup-v5.0.0.exe`):** Interactive UI with Verdict & Overview, Cause Separation, Timeline & Forensics, Hardware & Drivers, backed-up 1-click Fixes & Rollback, and offline `PAGEDU64` BSOD decoding.
+            - **Fixes #1:** Resolved PowerShell `-ForegroundColor if (...)` parameter binding error in `scripts/Get-PnpDeviceDiagnostics.ps1` and added automated CI delimiter/parameter syntax checks.
+            - **Expanded Platform & Stability Diagnostics:**
+              - Per-monitor active resolution/refresh-rate mismatch detection and mixed iGPU/dGPU display routing detection
+              - DDR5/DDR4 EXPO/XMP awareness, DIMM slot population checks (`A1+B1` / single-channel vs `A2+B2`), and kit mismatch detection
+              - AM5 (`B650`/`X670`/`A620` AGESA) and Intel 13th/14th Gen (`0x129`/`0x12B`) BIOS platform advisories
+              - Kernel anti-cheat (Riot Vanguard, Easy Anti-Cheat, BattlEye) + UEFI Secure Boot / HVCI / TPM + Windows Code Integrity block detection
+              - Orphaned/duplicate AMD Ryzen Master service detection, custom PowerPlay override checks, and expanded Unreal Engine crash log matching
 
-            ### 🔐 Integrity
-            * **File:** `${{ steps.checksum.outputs.ZIP_NAME }}`
-            * **SHA256:** `${{ steps.checksum.outputs.SHA256 }}`
+            ### 🚀 Download & Run
+            - **Installer (Recommended):** Download and run **`${{ steps.checksum.outputs.EXE_NAME }}`**, then launch **DriverCheck** from the Start Menu.
+            - **Portable ZIP:** Download and extract **`${{ steps.checksum.outputs.ZIP_NAME }}`**, then double-click **`DriverCheck.exe`** (or **`Run-Diagnostics.bat`** for CLI mode).
+            - Click **Full Scan (Admin)** to decode Blue Screen dumps and hardware telemetry, or **Quick Scan** for a non-admin scan.
+
+            ### 🔐 Checksums (SHA256)
+            * **Portable ZIP (`${{ steps.checksum.outputs.ZIP_NAME }}`):** `${{ steps.checksum.outputs.ZIP_SHA256 }}`
+            * **Installer (`${{ steps.checksum.outputs.EXE_NAME }}`):** `${{ steps.checksum.outputs.EXE_SHA256 }}`

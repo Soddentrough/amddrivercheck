@@ -6,6 +6,93 @@
     WhatIf/Confirm support, and admin checks.
 #>
 
+function Get-DcEffectiveUserProfile {
+    [CmdletBinding()]
+    param()
+
+    if ($env:DRIVERCHECK_TARGET_USERPROFILE -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_USERPROFILE -ErrorAction SilentlyContinue)) {
+        return $env:DRIVERCHECK_TARGET_USERPROFILE
+    }
+    return $env:USERPROFILE
+}
+
+function Get-DcEffectiveLocalAppData {
+    [CmdletBinding()]
+    param()
+
+    if ($env:DRIVERCHECK_TARGET_LOCALAPPDATA -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_LOCALAPPDATA -ErrorAction SilentlyContinue)) {
+        return $env:DRIVERCHECK_TARGET_LOCALAPPDATA
+    }
+    if ($env:DRIVERCHECK_TARGET_USERPROFILE) {
+        $candidate = Join-Path $env:DRIVERCHECK_TARGET_USERPROFILE "AppData\Local"
+        if (Test-Path -LiteralPath $candidate -ErrorAction SilentlyContinue) {
+            return $candidate
+        }
+    }
+    return $env:LOCALAPPDATA
+}
+
+function Get-DcAppDataRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$Create
+    )
+
+    $root = if ($env:DRIVERCHECK_APPDATA_DIR) {
+        $env:DRIVERCHECK_APPDATA_DIR
+    } else {
+        Join-Path (Get-DcEffectiveLocalAppData) "DriverCheck"
+    }
+    if ($Create -and $root -and -not (Test-Path -LiteralPath $root -ErrorAction SilentlyContinue)) {
+        New-Item -Path $root -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
+    }
+    return $root
+}
+
+function Get-DcRemediationBackups {
+    [CmdletBinding()]
+    param()
+
+    $items = [System.Collections.Generic.List[PSCustomObject]]::new()
+    $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    $dirs = [System.Collections.Generic.List[string]]::new()
+    $appBackupDir = Join-Path (Get-DcAppDataRoot) "Backups"
+    if ($appBackupDir) { $dirs.Add($appBackupDir) }
+    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    if ($repoRoot) { $dirs.Add((Join-Path $repoRoot "logs")) }
+
+    foreach ($dir in $dirs) {
+        if (-not $dir -or -not (Test-Path -LiteralPath $dir -ErrorAction SilentlyContinue)) { continue }
+        $files = Get-ChildItem -LiteralPath $dir -Filter "Remediation-Backup-*.json" -File -ErrorAction SilentlyContinue
+        foreach ($f in $files) {
+            if (-not $seenPaths.Add($f.FullName)) { continue }
+            $actionName = $null
+            $tsStr = $null
+            $parsedTs = $f.LastWriteTime
+            try {
+                $snap = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+                if ($snap -and $snap.PSObject.Properties['ActionName']) { $actionName = [string]$snap.ActionName }
+                if ($snap -and $snap.PSObject.Properties['Timestamp'] -and $snap.Timestamp) {
+                    $tsStr = [string]$snap.Timestamp
+                    $dt = [datetime]::MinValue
+                    if ([datetime]::TryParse($tsStr, [ref]$dt)) { $parsedTs = $dt }
+                }
+            } catch {}
+            $items.Add([PSCustomObject]@{
+                FilePath   = $f.FullName
+                FileName   = $f.Name
+                ActionName = if ($actionName) { $actionName } else { $f.BaseName }
+                Timestamp  = $parsedTs
+                RawTime    = $tsStr
+            })
+        }
+    }
+
+    return @($items | Sort-Object Timestamp -Descending)
+}
+
 function Test-DcIsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -52,8 +139,8 @@ function Backup-DcRemediationState {
 
     try {
         if (-not $BackupDirectory) {
-            $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-            $BackupDirectory = Join-Path $repoRoot "logs"
+            # Default to AppData\Local\DriverCheck\Backups
+            $BackupDirectory = Join-Path (Get-DcAppDataRoot -Create) "Backups"
         }
         if (-not (Test-Path $BackupDirectory)) {
             New-Item -Path $BackupDirectory -ItemType Directory -Force -ErrorAction SilentlyContinue | Out-Null
@@ -206,8 +293,9 @@ function Clear-DcGameConfig {
     )
 
     $targets = [System.Collections.Generic.List[string]]::new()
-    $savedGames = Join-Path $env:USERPROFILE "Saved Games"
-    $localApp = $env:LOCALAPPDATA
+    $effUser = Get-DcEffectiveUserProfile
+    $savedGames = Join-Path $effUser "Saved Games"
+    $localApp = Get-DcEffectiveLocalAppData
 
     if ($Game -in @("TheGreatCircle", "All")) {
         $targets.Add((Join-Path $savedGames "MachineGames\TheGreatCircle\base"))
@@ -313,7 +401,7 @@ function Clear-DcSteamCache {
         [switch]$KillRunningSteam
     )
 
-    $cachePath = Join-Path $env:LOCALAPPDATA "Steam\htmlcache"
+    $cachePath = Join-Path (Get-DcEffectiveLocalAppData) "Steam\htmlcache"
     $runningSteam = Get-Process -Name steam, steamwebhelper -ErrorAction SilentlyContinue
     if ($runningSteam -and $WhatIfPreference -and -not $KillRunningSteam) {
         Write-Host "[WARNING] Steam / SteamWebHelper is currently running (dry-run preview continuing under -WhatIf)." -ForegroundColor Yellow
@@ -649,8 +737,9 @@ function Clear-DcShaderCache {
     Write-Host "=== PURGING GRAPHICS & SHADER CACHES ===" -ForegroundColor Magenta
 
     $paths = [System.Collections.Generic.List[PSCustomObject]]::new()
-    $localApp = $env:LOCALAPPDATA
+    $localApp = Get-DcEffectiveLocalAppData
 
+    $effUser = Get-DcEffectiveUserProfile
     if ($Target -in @("DirectX", "All")) {
         $paths.Add([PSCustomObject]@{ Label = "DirectX D3D Shader Cache"; Path = (Join-Path $localApp "D3DSCache") })
     }
@@ -660,16 +749,16 @@ function Clear-DcShaderCache {
         $paths.Add([PSCustomObject]@{ Label = "AMD Vulkan Shader Cache"; Path = (Join-Path $localApp "AMD\VkCache") })
         $paths.Add([PSCustomObject]@{ Label = "AMD OpenGL Shader Cache"; Path = (Join-Path $localApp "AMD\GLCache") })
         $paths.Add([PSCustomObject]@{ Label = "AMD OpenCL Cache"; Path = (Join-Path $localApp "AMD\OclCache") })
-        if ($env:USERPROFILE) {
-            $paths.Add([PSCustomObject]@{ Label = "AMD LocalLow DirectX Shader Cache"; Path = (Join-Path $env:USERPROFILE "AppData\LocalLow\AMD\DxCache") })
-            $paths.Add([PSCustomObject]@{ Label = "AMD LocalLow DXC Shader Cache"; Path = (Join-Path $env:USERPROFILE "AppData\LocalLow\AMD\DxcCache") })
+        if ($effUser) {
+            $paths.Add([PSCustomObject]@{ Label = "AMD LocalLow DirectX Shader Cache"; Path = (Join-Path $effUser "AppData\LocalLow\AMD\DxCache") })
+            $paths.Add([PSCustomObject]@{ Label = "AMD LocalLow DXC Shader Cache"; Path = (Join-Path $effUser "AppData\LocalLow\AMD\DxcCache") })
         }
     }
     if ($Target -in @("NVIDIA", "All")) {
         $paths.Add([PSCustomObject]@{ Label = "NVIDIA DXCache"; Path = (Join-Path $localApp "NVIDIA\DXCache") })
         $paths.Add([PSCustomObject]@{ Label = "NVIDIA GLCache"; Path = (Join-Path $localApp "NVIDIA\GLCache") })
-        if ($env:USERPROFILE) {
-            $paths.Add([PSCustomObject]@{ Label = "NVIDIA LocalLow PerDriverVersion DXCache"; Path = (Join-Path $env:USERPROFILE "AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache") })
+        if ($effUser) {
+            $paths.Add([PSCustomObject]@{ Label = "NVIDIA LocalLow PerDriverVersion DXCache"; Path = (Join-Path $effUser "AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache") })
         }
     }
 
@@ -857,5 +946,5 @@ function Repair-DcGpuSleepSettings {
     return $true
 }
 
-Export-ModuleMember -Function Test-DcIsAdmin, Request-DcAdminElevation, Backup-DcRemediationState, Restore-DcRemediationState, Clear-DcGameConfig, Clear-DcSteamCache, Clear-DcShaderCache, Stop-DcZombieProcesses, Repair-DcEthernetSettings, Repair-DcUdpPortRange, Repair-DcAmdDriverAlignment, Repair-DcPciePowerSettings, Disable-DcProblematicKernelDriver, Repair-DcGpuSleepSettings
+Export-ModuleMember -Function Get-DcEffectiveUserProfile, Get-DcEffectiveLocalAppData, Get-DcAppDataRoot, Get-DcRemediationBackups, Test-DcIsAdmin, Request-DcAdminElevation, Backup-DcRemediationState, Restore-DcRemediationState, Clear-DcGameConfig, Clear-DcSteamCache, Clear-DcShaderCache, Stop-DcZombieProcesses, Repair-DcEthernetSettings, Repair-DcUdpPortRange, Repair-DcAmdDriverAlignment, Repair-DcPciePowerSettings, Disable-DcProblematicKernelDriver, Repair-DcGpuSleepSettings
 

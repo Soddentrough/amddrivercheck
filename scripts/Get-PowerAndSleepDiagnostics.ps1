@@ -50,6 +50,16 @@ if ($pciePower.IsEnabled) {
     Write-Host "  [ OK ] PCIe Link State Power Management : OFF (Continuous high-speed link clock)" -ForegroundColor Green
 }
 
+$crashReadiness = Get-DcCrashDumpReadiness
+if ($crashReadiness.IsDumpReady) {
+    Write-Host "  [ OK ] Crash Dump Readiness            : $($crashReadiness.Summary)" -ForegroundColor Green
+} else {
+    Write-Host "  [!] Crash Dump Readiness               : $($crashReadiness.Summary)" -ForegroundColor Yellow
+    foreach ($iss in @($crashReadiness.Issues)) {
+        Write-Host "      * $iss" -ForegroundColor DarkYellow
+    }
+}
+
 # 2. Sleep / Wake Events & Power Transitions
 $cutoff = (Get-Date).AddHours(-$Hours)
 Write-Host "`nRecent Sleep & Power Transition Telemetry (Past $Hours hours):" -ForegroundColor Cyan

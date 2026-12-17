@@ -34,6 +34,11 @@ $script:DcNotableMap = @{
     'Microsoft-Windows-DriverFrameworks-UserMode' = '*'
     'Microsoft-Windows-UserPnp'                   = @(20001, 20003)
     'Service Control Manager'                     = @(7000, 7001, 7009, 7011, 7022, 7023, 7024, 7026, 7031, 7032, 7034)
+    'vgk'                                         = '*'
+    'vgc'                                         = '*'
+    'EasyAntiCheat'                               = '*'
+    'EasyAntiCheat_EOS'                           = '*'
+    'BEDaisy'                                     = '*'
 }
 $script:DcNoiseProviders = @('Microsoft-Windows-DistributedCOM', 'Schannel', 'Microsoft-Windows-CertificateServicesClient-CertEnroll')
 
@@ -1140,9 +1145,14 @@ function Resolve-DcIncidentAttribution {
 
         if ($nearWhea.Count -gt 0) {
             foreach ($wh in $nearWhea) { $absorbedWheaTimes.Add([datetime]$wh.TimeCreated) }
-            $evList = @("WHEA hardware/PCIe error (Event $($nearWhea[0].Id)) at $($nearWhea[0].TimeCreated.ToString('HH:mm:ss'))", "TDR $codeHex")
-            & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Likely' 'WHEA PCIe / Hardware Error' '' $evList `
-                "A hardware or PCIe bus error (WHEA) was logged within 2 minutes of the GPU timeout — inspect GPU seating, PCIe riser/power cables, and hardware stability." `
+            $w0 = $nearWhea[0]
+            $wDev = if ($w0.PSObject.Properties['ResolvedDevice'] -and $w0.ResolvedDevice) { $w0.ResolvedDevice } else { $null }
+            $wBdf = if ($w0.PSObject.Properties['Bdf'] -and $w0.Bdf) { $w0.Bdf } else { $null }
+            $wTag = if ($wDev -and $wBdf) { "$wDev [$wBdf]" } elseif ($wDev) { $wDev } elseif ($wBdf) { "BDF $wBdf" } else { $null }
+            $blamedWhea = if ($wTag) { "WHEA PCIe / Hardware Error ($wTag)" } else { 'WHEA PCIe / Hardware Error' }
+            $evList = @("WHEA hardware/PCIe error (Event $($w0.Id)$(if ($wTag) { ": $wTag" })) at $($w0.TimeCreated.ToString('HH:mm:ss'))", "TDR $codeHex")
+            & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Likely' $blamedWhea '' $evList `
+                "A hardware or PCIe bus error (WHEA$(if ($wTag) { " targeting $wTag" })) was logged within 2 minutes of the GPU timeout — inspect GPU seating, PCIe link speed/ASPM, riser/power cables, and hardware stability." `
                 $false $tTime $sym
             continue
         }
@@ -1372,8 +1382,17 @@ function Resolve-DcIncidentAttribution {
 
         if ($bc.Code -match '0x0*124\b' -or $nearWhea.Count -gt 0) {
             foreach ($wh in $nearWhea) { $absorbedWheaTimes.Add([datetime]$wh.TimeCreated) }
-            & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Confirmed' "Hardware / WHEA Stop $($bc.Code)" $bucket @("Kernel BugCheck $($bc.Code)", "WHEA hardware error correlation") `
-                "Windows hit a hardware/machine-check BugCheck ($($bc.Code)), indicating a CPU, PCIe, or motherboard hardware error rather than a software driver timeout." `
+            $wTag = $null
+            if ($nearWhea.Count -gt 0) {
+                $w0 = $nearWhea[0]
+                $wDev = if ($w0.PSObject.Properties['ResolvedDevice'] -and $w0.ResolvedDevice) { $w0.ResolvedDevice } else { $null }
+                $wBdf = if ($w0.PSObject.Properties['Bdf'] -and $w0.Bdf) { $w0.Bdf } else { $null }
+                if ($wDev -and $wBdf) { $wTag = "$wDev [$wBdf]" } elseif ($wDev) { $wTag = $wDev } elseif ($wBdf) { $wTag = "BDF $wBdf" }
+            }
+            $compWhea = if ($wTag) { "Hardware / WHEA Stop $($bc.Code) ($wTag)" } else { "Hardware / WHEA Stop $($bc.Code)" }
+            $evWhea = @("Kernel BugCheck $($bc.Code)", "WHEA hardware error correlation$(if ($wTag) { ": $wTag" })")
+            & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Confirmed' $compWhea $bucket $evWhea `
+                "Windows hit a hardware/machine-check BugCheck ($($bc.Code)$(if ($wTag) { " targeting $wTag" })), indicating a CPU, PCIe, or motherboard hardware error rather than a software driver timeout." `
                 $false $anchor "BSOD $($bc.Code)"
         } elseif ($bc.Code -match '0x0*(116|119)\b' -and $nearOom.Count -eq 0 -and $nearWhea.Count -eq 0 -and $nearSleep.Count -eq 0 -and ($blamedMod -match $gpuKmdRegex -or -not $blamedMod)) {
             $modOrBucketHint = if ($blamedMod) { $blamedMod } else { $bucket }
@@ -1504,8 +1523,12 @@ function Resolve-DcIncidentAttribution {
         if (-not $wh.TimeCreated) { continue }
         $tWh = [datetime]$wh.TimeCreated
         if (@($absorbedWheaTimes | Where-Object { [Math]::Abs(($_ - $tWh).TotalSeconds) -le 120 }).Count -gt 0) { continue }
-        & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Confirmed' "WHEA Hardware Error (Event $($wh.Id))" '' @("WHEA-Logger Event $($wh.Id) at $($tWh.ToString('yyyy-MM-dd HH:mm:ss'))") `
-            "Hardware/PCIe error correction alert reported by WHEA-Logger." `
+        $wDev = if ($wh.PSObject.Properties['ResolvedDevice'] -and $wh.ResolvedDevice) { $wh.ResolvedDevice } else { $null }
+        $wBdf = if ($wh.PSObject.Properties['Bdf'] -and $wh.Bdf) { $wh.Bdf } else { $null }
+        $wTag = if ($wDev -and $wBdf) { "$wDev [$wBdf]" } elseif ($wDev) { $wDev } elseif ($wBdf) { "BDF $wBdf" } else { $null }
+        $blamedW = if ($wTag) { "WHEA Event $($wh.Id): $wTag" } else { "WHEA Hardware Error (Event $($wh.Id))" }
+        & $addAttr 'DEVICE_OR_HARDWARE' 'Device / Hardware' 'Confirmed' $blamedW '' @("WHEA-Logger Event $($wh.Id)$(if ($wTag) { " ($wTag)" }) at $($tWh.ToString('yyyy-MM-dd HH:mm:ss'))") `
+            "Hardware/PCIe error alert reported by WHEA-Logger$(if ($wTag) { " targeting $wTag" })." `
             $false $tWh "WHEA Hardware Event $($wh.Id)"
     }
 
@@ -1667,6 +1690,16 @@ function Get-DcPlainEnglishSummary {
         }
         if ($null -ne $Hardware.WheaEvents -and @($Hardware.WheaEvents).Count -eq 0) {
             $rulesOut.Add("Zero WHEA hardware error records in the last 30 days (no logged CPU machine-check or PCIe AER error alerts).")
+        } elseif ($null -ne $Hardware.WheaEvents -and @($Hardware.WheaEvents).Count -gt 0) {
+            $wTargets = @($Hardware.WheaEvents | ForEach-Object {
+                if ($_.PSObject.Properties['ResolvedDevice'] -and $_.ResolvedDevice) {
+                    if ($_.PSObject.Properties['Bdf'] -and $_.Bdf) { "$($_.ResolvedDevice) [$($_.Bdf)]" } else { $_.ResolvedDevice }
+                } elseif ($_.PSObject.Properties['TargetCategory'] -and $_.TargetCategory) {
+                    $_.TargetCategory
+                }
+            } | Where-Object { $_ } | Select-Object -Unique)
+            $wTargetTxt = if ($wTargets.Count -gt 0) { " Target(s): $($wTargets -join ', ')." } else { "" }
+            $facts.Add("$(@($Hardware.WheaEvents).Count) WHEA hardware error event(s) logged in the last 30 days.$wTargetTxt")
         }
     }
     if ($appCrashes.Count -gt 0 -and $bsods.Count -gt 0) {
@@ -1746,6 +1779,76 @@ function Get-DcPlainEnglishSummary {
     }
     if ($restarts.Count -gt 0 -and $bsods.Count -eq 0) {
         $nextChecks.Add("Check power delivery & PSU cables because the PC restarted cleanly without a crash dump (reseat 24-pin ATX / 8-pin EPS / GPU power connectors, check wall outlet/UPS, and inspect motherboard BIOS Event Log if available).")
+    }
+    $wheaCount = if ($Hardware -and $Hardware.PSObject.Properties['WheaEvents'] -and $Hardware.WheaEvents) { @($Hardware.WheaEvents).Count } else { 0 }
+    $telAppCrashesCount = if ($Telemetry -and $Telemetry.PSObject.Properties['AppCrashes'] -and $Telemetry.AppCrashes) { @($Telemetry.AppCrashes).Count } else { 0 }
+    $hasAnyStabilityEvent = ($crashes.Count -gt 0 -or $gpuTdrs.Count -gt 0 -or $wheaCount -gt 0 -or $appCrashes.Count -gt 0 -or $telAppCrashesCount -gt 0)
+    if ($Hardware -and $Hardware.PSObject.Properties['Gpus'] -and $Hardware.Gpus) {
+        foreach ($hg in @($Hardware.Gpus)) {
+            if ($hg.PSObject.Properties['IsPcieWidthDegraded'] -and $hg.IsPcieWidthDegraded) {
+                $nextChecks.Add("Check GPU PCIe slot seating / riser cable: $($hg.Name) negotiated x$($hg.PcieCurrentLinkWidth) lane width instead of max x$($hg.PcieMaxLinkWidth) ($($hg.PcieLinkSummary)).")
+            }
+            if ((($hg.PSObject.Properties['IsPcieGen5Active'] -and $hg.IsPcieGen5Active) -or ($hg.PSObject.Properties['IsPcieGen5Capable'] -and $hg.IsPcieGen5Capable)) -and ($restarts.Count -gt 0 -or $gpuTdrs.Count -gt 0 -or $wheaCount -gt 0)) {
+                $nextChecks.Add("Test locking the primary PCIe x16 slot to Gen 4 in motherboard BIOS and disabling BIOS PCIe ASPM: $($hg.Name) is PCIe Gen 5 capable/active ($($hg.PcieLinkSummary)) alongside logged stability events.")
+            }
+        }
+        $highBoostGpus = @($Hardware.Gpus | Where-Object { $_ -and $_.PSObject.Properties['IsHighBoostCard'] -and $_.IsHighBoostCard })
+        $hasUnattrTdr = @($attrList | Where-Object { $_.Classification -eq 'UNATTRIBUTED' -and $_.SurfaceSymptom -match 'Timeout' }).Count -gt 0
+        if ($highBoostGpus.Count -gt 0 -and ($restarts.Count -gt 0 -or $hasUnattrTdr)) {
+            $hbNames = (@($highBoostGpus | ForEach-Object { $_.Name }) -join ', ')
+            $amdTuneHint = if (@($highBoostGpus | Where-Object { $_.Vendor -eq 'AMD' }).Count -gt 0) { " and verify max boost frequency in AMD Adrenalin matches the card's official spec" } else { "" }
+            $nextChecks.Add("Check dedicated PSU PCIe power cables for $($hbNames): ensure separate power cables run from the PSU (no daisy-chained splitter)$amdTuneHint.")
+        }
+    }
+    $dispObj = if ($Hardware -and $Hardware.PSObject.Properties['DisplaySummary'] -and $Hardware.DisplaySummary) {
+        $Hardware.DisplaySummary
+    } elseif ($Hardware -and $Hardware.PSObject.Properties['Displays'] -and $Hardware.Displays -and -not ($Hardware.Displays -is [System.Array])) {
+        $Hardware.Displays
+    } else { $null }
+    if ($dispObj) {
+        if ($dispObj.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $dispObj.HasMixedGpuDisplayRouting -and $dispObj.MixedGpuRoutingDetails) {
+            $nextChecks.Add("Move monitor cables to the discrete GPU: $($dispObj.MixedGpuRoutingDetails)")
+        }
+        if ($dispObj.PSObject.Properties['HasRefreshRateMismatch'] -and $dispObj.HasRefreshRateMismatch -and ($gpuTdrs.Count -gt 0 -or $dispDrops.Count -gt 0 -or $appCrashes.Count -gt 0 -or $telAppCrashesCount -gt 0)) {
+            $nextChecks.Add("Test matching multi-monitor refresh rates or single-monitor isolation: $($dispObj.RefreshRateMismatchDetails)")
+        }
+    }
+    if ($Hardware -and $Hardware.PSObject.Properties['Memory'] -and $Hardware.Memory) {
+        $memObj = $Hardware.Memory
+        if ($memObj.PSObject.Properties['HasSuboptimalSlotPopulation'] -and $memObj.HasSuboptimalSlotPopulation -and $memObj.SlotPopulationNote) {
+            $nextChecks.Add("Check RAM DIMM slot population: $($memObj.SlotPopulationNote)")
+        }
+        if ($memObj.PSObject.Properties['HasMismatchedModules'] -and $memObj.HasMismatchedModules -and $memObj.MismatchNote) {
+            $nextChecks.Add("Inspect mixed RAM modules: $($memObj.MismatchNote)")
+        }
+        if (-not $hasMem -and $memObj.PSObject.Properties['IsExpoOrXmpActive'] -and $memObj.IsExpoOrXmpActive -and $hasAnyStabilityEvent) {
+            $jedecLbl = if ($memObj.PSObject.Properties['MemoryType'] -and $memObj.MemoryType -eq 'DDR5') { "4800 MT/s JEDEC" } else { "default JEDEC speed" }
+            $nextChecks.Add("Test memory stability without EXPO/XMP: $($memObj.MemoryType) is running at $($memObj.ConfiguredClockSpeed) MT/s alongside logged crashes/timeouts; temporarily test at $jedecLbl in BIOS.")
+        }
+    }
+    if ($Hardware -and $Hardware.PSObject.Properties['AntiCheat'] -and $Hardware.AntiCheat) {
+        $acObj = $Hardware.AntiCheat
+        if ($acObj.PSObject.Properties['HasAntiCheatConflictRisk'] -and $acObj.HasAntiCheatConflictRisk -and @($acObj.Issues).Count -gt 0) {
+            $nextChecks.Add("Resolve anti-cheat / security posture conflict: $(@($acObj.Issues) -join ' ')")
+        }
+    }
+    if ($Telemetry -and $Telemetry.PSObject.Properties['CodeIntegrityBlocks'] -and @($Telemetry.CodeIntegrityBlocks).Count -gt 0) {
+        $ciList = (@($Telemetry.CodeIntegrityBlocks | ForEach-Object { Protect-DcLogText $_.BlockedFile } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 4) -join ', ')
+        $facts.Add("$(@($Telemetry.CodeIntegrityBlocks).Count) Windows Code Integrity driver/DLL block(s) logged ($ciList).")
+        $nextChecks.Add("Review Windows Code Integrity blocks ($ciList): check HVCI/Memory Integrity compatibility or anti-cheat driver load restrictions.")
+    }
+    if ($Hardware -and $Hardware.PSObject.Properties['AmdSoftware'] -and $Hardware.AmdSoftware -and $Hardware.AmdSoftware.PSObject.Properties['HasIssues'] -and $Hardware.AmdSoftware.HasIssues -and @($Hardware.AmdSoftware.Issues).Count -gt 0) {
+        $nextChecks.Add("Clean up AMD software/driver residue: $(@($Hardware.AmdSoftware.Issues) -join ' ')")
+    }
+    if ($Hardware -and $Hardware.PSObject.Properties['Motherboard'] -and $Hardware.Motherboard -and $Hardware.Motherboard.PSObject.Properties['IsBiosPlatformAdvisory'] -and $Hardware.Motherboard.IsBiosPlatformAdvisory -and $hasAnyStabilityEvent) {
+        $nextChecks.Add("Check for a motherboard BIOS update: $($Hardware.Motherboard.BiosAdvisoryReason)")
+    }
+    if ($Telemetry -and $Telemetry.PSObject.Properties['CrashDumpReadiness'] -and $Telemetry.CrashDumpReadiness -and -not $Telemetry.CrashDumpReadiness.IsDumpReady -and $restarts.Count -gt 0) {
+        $nextChecks.Add("Fix crash dump capture settings ($($Telemetry.CrashDumpReadiness.Issues -join '; ')) so future system crashes can record a memory dump.")
+    }
+    if ($Hardware -and $Hardware.PSObject.Properties['GpuAudio'] -and $Hardware.GpuAudio -and $Hardware.GpuAudio.HasIssues) {
+        $badAudio = (@($Hardware.GpuAudio.ProblemDevices | ForEach-Object { "$($_.FriendlyName) ($($_.Status))" }) -join ', ')
+        $nextChecks.Add("Inspect failing GPU HDMI/DisplayPort audio endpoint(s): $badAudio — reinstall display audio driver or test disabling unused monitor audio endpoints.")
     }
     $confirmedGpuDriverAttrs = @($attrList | Where-Object { $_.IsGpuDriverFault })
     if ($confirmedGpuDriverAttrs.Count -gt 0) {

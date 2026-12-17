@@ -417,6 +417,135 @@ function Get-DcWinEventsTargeted {
     return @($collected | Sort-Object TimeCreated -Descending)
 }
 
+function Get-DcCrashDumpReadiness {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        $CrashControlProps = $null,
+
+        [Parameter(Mandatory = $false)]
+        $KbdHidProps = $null,
+
+        [Parameter(Mandatory = $false)]
+        $I8042Props = $null,
+
+        [Parameter(Mandatory = $false)]
+        $AutoManagedPagefile = $null,
+
+        [Parameter(Mandatory = $false)]
+        [object[]]$PageFileUsages = $null,
+
+        [Parameter(Mandatory = $false)]
+        $WerProps = $null,
+
+        [Parameter(Mandatory = $false)]
+        $LiveKernelReportsExists = $null
+    )
+
+    if ($null -eq $CrashControlProps) {
+        $CrashControlProps = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" -ErrorAction SilentlyContinue
+    }
+    if ($null -eq $KbdHidProps) {
+        $KbdHidProps = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\kbdhid\Parameters" -ErrorAction SilentlyContinue
+    }
+    if ($null -eq $I8042Props) {
+        $I8042Props = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters" -ErrorAction SilentlyContinue
+    }
+    if ($null -eq $AutoManagedPagefile) {
+        try {
+            $cs = Get-CimInstance Win32_ComputerSystem -Property AutomaticManagedPagefile -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cs -and $cs.PSObject.Properties['AutomaticManagedPagefile']) {
+                $AutoManagedPagefile = $cs.AutomaticManagedPagefile
+            }
+        } catch {}
+    }
+    if ($null -eq $PageFileUsages) {
+        try {
+            $PageFileUsages = @(Get-CimInstance Win32_PageFileUsage -Property Name, AllocatedBaseSize -ErrorAction SilentlyContinue)
+        } catch {
+            $PageFileUsages = @()
+        }
+    }
+    if ($null -eq $WerProps) {
+        $WerProps = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -ErrorAction SilentlyContinue
+    }
+    if ($null -eq $LiveKernelReportsExists) {
+        $lkDir = if ($env:SystemRoot) { Join-Path $env:SystemRoot "LiveKernelReports" } else { "C:\Windows\LiveKernelReports" }
+        $LiveKernelReportsExists = Test-Path -LiteralPath $lkDir -ErrorAction SilentlyContinue
+    }
+
+    $dumpTypeCode = if ($CrashControlProps -and $null -ne $CrashControlProps.CrashDumpEnabled) { [int]$CrashControlProps.CrashDumpEnabled } else { $null }
+    $dumpMode = switch ($dumpTypeCode) {
+        0 { "None (Disabled)" }
+        1 { "Complete memory dump" }
+        2 { "Kernel memory dump" }
+        3 { "Small memory dump (256 KB)" }
+        7 { "Automatic memory dump" }
+        8 { "Active memory dump" }
+        default { if ($null -ne $dumpTypeCode) { "Custom ($dumpTypeCode)" } else { "Unknown" } }
+    }
+
+    $dumpFile = if ($CrashControlProps -and $CrashControlProps.DumpFile) { Protect-DcTelemetryText ([string]$CrashControlProps.DumpFile) } else { $null }
+    $autoReboot = if ($CrashControlProps -and $null -ne $CrashControlProps.AutoReboot) { ([int]$CrashControlProps.AutoReboot -eq 1) } else { $null }
+    $nmiDump = if ($CrashControlProps -and $null -ne $CrashControlProps.NMICrashDump) { ([int]$CrashControlProps.NMICrashDump -eq 1) } else { $false }
+    $kbdCrash = ($KbdHidProps -and $null -ne $KbdHidProps.CrashOnCtrlScroll -and [int]$KbdHidProps.CrashOnCtrlScroll -eq 1)
+    $ps2Crash = ($I8042Props -and $null -ne $I8042Props.CrashOnCtrlScroll -and [int]$I8042Props.CrashOnCtrlScroll -eq 1)
+    $crashOnCtrlScroll = ($kbdCrash -or $ps2Crash)
+
+    $totalPfMb = 0
+    foreach ($pf in @($PageFileUsages)) {
+        if ($pf -and $pf.PSObject.Properties['AllocatedBaseSize'] -and $null -ne $pf.AllocatedBaseSize) {
+            $totalPfMb += [int]$pf.AllocatedBaseSize
+        }
+    }
+    $isPagefileDisabled = ($AutoManagedPagefile -eq $false -and $totalPfMb -eq 0)
+    $werDisabled = ($WerProps -and $null -ne $WerProps.Disabled -and [int]$WerProps.Disabled -eq 1)
+
+    $issues = [System.Collections.Generic.List[string]]::new()
+    if ($dumpTypeCode -eq 0) {
+        $issues.Add("Windows CrashDumpEnabled is 0 (Disabled) — BSODs will not write crash dumps.")
+    }
+    if ($isPagefileDisabled) {
+        $issues.Add("Windows paging file appears disabled (AutomaticManagedPagefile=False, 0 MB allocated) — Windows cannot write kernel/automatic memory dumps.")
+    } elseif ($AutoManagedPagefile -eq $false -and $totalPfMb -gt 0 -and $totalPfMb -lt 1024 -and $dumpTypeCode -in @(1, 2, 7, 8)) {
+        $issues.Add("Manual pagefile is small ($totalPfMb MB) — may be insufficient for Automatic/Kernel memory dumps.")
+    }
+    if ($werDisabled) {
+        $issues.Add("Windows Error Reporting (WER) is disabled in registry — LiveKernelEvent TDR reports may not be archived.")
+    }
+
+    $isDumpReady = ($dumpTypeCode -ne 0 -and -not $isPagefileDisabled)
+    $pfLabel = if ($AutoManagedPagefile -eq $true) {
+        if ($totalPfMb -gt 0) { "System-Managed ($totalPfMb MB)" } else { "System-Managed" }
+    } elseif ($isPagefileDisabled) {
+        "Disabled (0 MB)"
+    } elseif ($totalPfMb -gt 0) {
+        "Manual ($totalPfMb MB)"
+    } else {
+        "Unknown"
+    }
+
+    $ctrlScrollStr = if ($crashOnCtrlScroll) { "Enabled" } else { "Not Enabled" }
+    $summary = "$dumpMode | Pagefile: $pfLabel | Ctrl+Scroll Dump: $ctrlScrollStr"
+
+    return [PSCustomObject]@{
+        CrashDumpEnabled         = $dumpTypeCode
+        CrashDumpMode            = $dumpMode
+        DumpFile                 = $dumpFile
+        AutoReboot               = $autoReboot
+        NmiCrashDump             = $nmiDump
+        CrashOnCtrlScroll        = $crashOnCtrlScroll
+        AutoManagedPagefile      = $AutoManagedPagefile
+        PageFileTotalMb          = $totalPfMb
+        IsPagefileDisabled       = $isPagefileDisabled
+        LiveKernelReportsPresent = [bool]$LiveKernelReportsExists
+        WerDisabled              = $werDisabled
+        IsDumpReady              = $isDumpReady
+        Issues                   = @($issues)
+        Summary                  = $summary
+    }
+}
+
 function Get-DcSystemTelemetry {
     [CmdletBinding()]
     param(
@@ -441,8 +570,10 @@ function Get-DcSystemTelemetry {
         FastStartup            = Get-DcFastStartupStatus
         PciePowerManagement    = Get-DcPciePowerManagementStatus
         GraphicsDriverSettings = Get-DcGraphicsDriverSettings
+        CrashDumpReadiness     = Get-DcCrashDumpReadiness
         WheaErrors             = [System.Collections.Generic.List[PSCustomObject]]::new()
         PcieWheaErrors         = [System.Collections.Generic.List[PSCustomObject]]::new()
+        PlatformPowerEvents    = [System.Collections.Generic.List[PSCustomObject]]::new()
         MemoryExhaustion       = [System.Collections.Generic.List[PSCustomObject]]::new()
         TdrEvents              = [System.Collections.Generic.List[PSCustomObject]]::new()
         KernelBugChecks        = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -465,6 +596,7 @@ function Get-DcSystemTelemetry {
         DisplayHotplugEvents   = [System.Collections.Generic.List[PSCustomObject]]::new()
         TdrWorkloads           = [System.Collections.Generic.List[PSCustomObject]]::new()
         DcomTimeouts           = [System.Collections.Generic.List[PSCustomObject]]::new()
+        CodeIntegrityBlocks    = [System.Collections.Generic.List[PSCustomObject]]::new()
     }
 
     # Query System Events within time window using targeted Event ID batches (20x faster than full-log scan)
@@ -474,6 +606,8 @@ function Get-DcSystemTelemetry {
         4101, 4227, 4231, 4266, 5002, 5005, 5007, 6008, 10029, 10400
     )
     $sysEvents = Get-DcWinEventsTargeted -LogName 'System' -Ids $targetSysIds -StartTime $Cutoff -EndTime $EndTime
+    $wheaBdfMap = $null
+    $hasWheaConverter = [bool](Get-Command ConvertFrom-DcWheaEvent -ErrorAction SilentlyContinue)
 
     if ($sysEvents) {
         foreach ($e in $sysEvents) {
@@ -500,18 +634,46 @@ function Get-DcSystemTelemetry {
                 })
             }
 
-            # 1. WHEA Hardware Errors
+            # 1. WHEA Hardware Errors (with BDF / device decoding when available)
             if ($e.ProviderName -match 'WHEA-Logger') {
-                $isPcie = ($e.Id -eq 17 -or $msgText -match '(?i)PCI Express|PCIe')
-                $wheaObj = [PSCustomObject]@{
-                    TimeCreated  = $e.TimeCreated
-                    Id           = $e.Id
-                    Provider     = $e.ProviderName
-                    IsPcieError  = $isPcie
-                    Message      = $msgText
+                if ($hasWheaConverter) {
+                    if ($null -eq $wheaBdfMap -and (Get-Command Get-DcPciBdfMap -ErrorAction SilentlyContinue)) {
+                        $wheaBdfMap = Get-DcPciBdfMap
+                    }
+                    $decoded = ConvertFrom-DcWheaEvent -EventRecord $e -BdfMap $wheaBdfMap
+                    $wheaObj = [PSCustomObject]@{
+                        TimeCreated    = $e.TimeCreated
+                        Id             = $e.Id
+                        Provider       = $e.ProviderName
+                        IsPcieError    = $decoded.IsPcieError
+                        ErrorSource    = $decoded.ErrorSource
+                        Bdf            = $decoded.Bdf
+                        VendorId       = $decoded.VendorId
+                        DeviceId       = $decoded.DeviceId
+                        ResolvedDevice = $decoded.ResolvedDevice
+                        TargetCategory = $decoded.TargetCategory
+                        MciStatus      = $decoded.MciStatus
+                        Message        = $msgText
+                    }
+                } else {
+                    $isPcie = ($e.Id -eq 17 -or $msgText -match '(?i)PCI Express|PCIe')
+                    $wheaObj = [PSCustomObject]@{
+                        TimeCreated    = $e.TimeCreated
+                        Id             = $e.Id
+                        Provider       = $e.ProviderName
+                        IsPcieError    = $isPcie
+                        ErrorSource    = $null
+                        Bdf            = $null
+                        VendorId       = $null
+                        DeviceId       = $null
+                        ResolvedDevice = $null
+                        TargetCategory = $null
+                        MciStatus      = $null
+                        Message        = $msgText
+                    }
                 }
                 $results.WheaErrors.Add($wheaObj)
-                if ($isPcie) {
+                if ($wheaObj.IsPcieError) {
                     $results.PcieWheaErrors.Add($wheaObj)
                 }
             }
@@ -667,6 +829,24 @@ function Get-DcSystemTelemetry {
             }
         }
     }
+
+    # Query ACPI / Platform Power / PMC warnings & errors in System log
+    try {
+        $acpiFilter = @{ LogName = 'System'; ProviderName = 'ACPI'; Level = @(1, 2, 3); StartTime = $Cutoff }
+        if ($EndTime -and $EndTime -lt (Get-Date)) { $acpiFilter['EndTime'] = $EndTime }
+        $acpiEvts = @(Get-WinEvent -FilterHashtable $acpiFilter -MaxEvents 15 -ErrorAction SilentlyContinue)
+        foreach ($ae in $acpiEvts) {
+            if ($results.PlatformPowerEvents.Count -ge 10) { break }
+            $aMsg = if ($ae.Message) { ($ae.Message -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' ' } else { "" }
+            if ($aMsg.Length -gt 220) { $aMsg = $aMsg.Substring(0, 220) }
+            $results.PlatformPowerEvents.Add([PSCustomObject]@{
+                TimeCreated = $ae.TimeCreated
+                Id          = $ae.Id
+                Provider    = $ae.ProviderName
+                Message     = (Protect-DcTelemetryText $aMsg)
+            })
+        }
+    } catch {}
 
     # Query Virtual Memory / Commit Limit Exhaustion (Event 2004)
     $memFilter = @{LogName='System'; ProviderName='Microsoft-Windows-Resource-Exhaustion-Detector'; Id=2004; StartTime=$Cutoff}
@@ -1263,6 +1443,41 @@ function Get-DcSystemTelemetry {
             })
         }
     }
+
+    # Query Windows Code Integrity driver/DLL block events (Microsoft-Windows-CodeIntegrity/Operational)
+    try {
+        $ciFilter = @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = @(3004, 3023, 3033, 3077); StartTime = $Cutoff }
+        if ($EndTime -and $EndTime -lt (Get-Date)) { $ciFilter['EndTime'] = $EndTime }
+        $ciEvents = Get-WinEvent -FilterHashtable $ciFilter -MaxEvents 40 -ErrorAction SilentlyContinue
+        if ($ciEvents) {
+            $seenCi = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($ce in @($ciEvents | Sort-Object TimeCreated -Descending)) {
+                $ceXml = Get-DcEventXmlData -EventRecord $ce
+                $rawMsg = if ($ce.Message) { [string]$ce.Message } else { "" }
+                $blockedFile = if ($ceXml.ContainsKey('FileNameBuffer') -and $ceXml['FileNameBuffer']) {
+                    [string]$ceXml['FileNameBuffer']
+                } elseif ($rawMsg -match '(?i)(?:load|verify|prevented)\s+(?:file\s+|image\s+)?([^\r\n;]+?\.(?:sys|dll|exe))') {
+                    $Matches[1].Trim()
+                } else { "Blocked file" }
+                $procName = if ($ceXml.ContainsKey('ProcessNameBuffer') -and $ceXml['ProcessNameBuffer']) {
+                    [string]$ceXml['ProcessNameBuffer']
+                } else { "" }
+                $blockedSafe = Protect-DcTelemetryText $blockedFile
+                $dedupKey = "$($ce.Id)|$blockedSafe"
+                if (-not $seenCi.Add($dedupKey)) { continue }
+                $firstLine = (($rawMsg -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1) -join ' ')
+                $msgSafe = Protect-DcTelemetryText $(if ($firstLine) { $firstLine } else { "Code Integrity blocked $blockedSafe (Event $($ce.Id))." })
+                $results.CodeIntegrityBlocks.Add([PSCustomObject]@{
+                    TimeCreated = $ce.TimeCreated
+                    Id          = [int]$ce.Id
+                    BlockedFile = $blockedSafe
+                    ProcessName = (Protect-DcTelemetryText $procName)
+                    Message     = $msgSafe
+                })
+                if ($results.CodeIntegrityBlocks.Count -ge 15) { break }
+            }
+        }
+    } catch {}
 
     return $results
 }
@@ -3039,7 +3254,10 @@ function Resolve-DcDiagnosticFindings {
         [object[]]$SteamGameSessions = @(),
         [string[]]$UnreadableSources = @(),
         [object[]]$EngineLogs = @(),
-        [object[]]$SteamLogs = @()
+        [object[]]$SteamLogs = @(),
+        [PSCustomObject]$MemoryHealth = $null,
+        [PSCustomObject]$AntiCheatHealth = $null,
+        [PSCustomObject]$AmdSoftwareContext = $null
     )
 
     $tel = $Telemetry
@@ -3471,20 +3689,34 @@ function Resolve-DcDiagnosticFindings {
 
     # ---- Hardware error reports ----
     foreach ($e in (& $getEvents 'PcieWheaErrors')) {
-        & $addObs 'WHEA_PCIE' 'Hardware' 'Event' 'WHEA PCIe error report (Event 17)' "$($e.Message)" $e.TimeCreated 'PCI Express' 'WHEA-Logger'
+        $devTag = if ($e.PSObject.Properties['ResolvedDevice'] -and $e.ResolvedDevice) {
+            $bdfPart = if ($e.PSObject.Properties['Bdf'] -and $e.Bdf) { " [$($e.Bdf)]" } else { "" }
+            " (Device: $($e.ResolvedDevice)$bdfPart)"
+        } elseif ($e.PSObject.Properties['Bdf'] -and $e.Bdf) {
+            " (BDF: $($e.Bdf))"
+        } else { "" }
+        $compLabel = if ($e.PSObject.Properties['ResolvedDevice'] -and $e.ResolvedDevice) { $e.ResolvedDevice } else { 'PCI Express' }
+        & $addObs 'WHEA_PCIE' 'Hardware' 'Event' "WHEA PCIe error report (Event $($e.Id))$devTag" "$($e.Message)" $e.TimeCreated $compLabel 'WHEA-Logger'
     }
     foreach ($e in @((& $getEvents 'WheaErrors') | Where-Object { -not $_.IsPcieError })) {
-        & $addObs 'WHEA_OTHER' 'Hardware' 'Event' "WHEA hardware error report (Event $($e.Id))" "$($e.Message)" $e.TimeCreated 'Hardware' 'WHEA-Logger'
+        $devTag = if ($e.PSObject.Properties['ResolvedDevice'] -and $e.ResolvedDevice) {
+            " ($($e.ResolvedDevice))"
+        } elseif ($e.PSObject.Properties['TargetCategory'] -and $e.TargetCategory) {
+            " ($($e.TargetCategory))"
+        } else { "" }
+        & $addObs 'WHEA_OTHER' 'Hardware' 'Event' "WHEA hardware error report (Event $($e.Id))$devTag" "$($e.Message)" $e.TimeCreated 'Hardware' 'WHEA-Logger'
     }
 
     # ---- Other logged events (grouped: count + first/last) ----
     $groupDefs = @(
-        @{ Name = 'MemoryExhaustion';   Id = 'COMMIT_EXHAUSTION'; Cat = 'Memory';  Title = 'Windows reported low virtual memory (Event 2004)'; Src = 'Resource-Exhaustion-Detector' },
-        @{ Name = 'AppHangs';           Id = 'APP_HANG';          Cat = 'Application'; Title = 'Application hang reports (Event 1002)'; Src = 'Application log' },
-        @{ Name = 'PciDeviceResets';    Id = 'PCI_RESET';         Cat = 'Hardware'; Title = 'PCI device reset events'; Src = 'Microsoft-Windows-PCI' },
-        @{ Name = 'NetworkDrops';       Id = 'NET_LINK_DROP';     Cat = 'Network';  Title = 'Network link-down events'; Src = 'System event log' },
-        @{ Name = 'UdpPortExhaustions'; Id = 'UDP_PORT_4266';     Cat = 'Network';  Title = 'Ephemeral port exhaustion events (Event 4266)'; Src = 'System event log' },
-        @{ Name = 'CpuThrottlingEvents';Id = 'CPU_THROTTLE';      Cat = 'Hardware'; Title = 'CPU throttling events'; Src = 'System event log' }
+        @{ Name = 'MemoryExhaustion';    Id = 'COMMIT_EXHAUSTION';  Cat = 'Memory';      Title = 'Windows reported low virtual memory (Event 2004)'; Src = 'Resource-Exhaustion-Detector' },
+        @{ Name = 'AppHangs';            Id = 'APP_HANG';           Cat = 'Application'; Title = 'Application hang reports (Event 1002)'; Src = 'Application log' },
+        @{ Name = 'PciDeviceResets';     Id = 'PCI_RESET';          Cat = 'Hardware';    Title = 'PCI device reset events'; Src = 'Microsoft-Windows-PCI' },
+        @{ Name = 'PlatformPowerEvents'; Id = 'PLATFORM_POWER_PMC'; Cat = 'Hardware';    Title = 'Platform power / ACPI / PMC error events'; Src = 'System event log (ACPI)' },
+        @{ Name = 'NetworkDrops';        Id = 'NET_LINK_DROP';      Cat = 'Network';     Title = 'Network link-down events'; Src = 'System event log' },
+        @{ Name = 'UdpPortExhaustions';  Id = 'UDP_PORT_4266';      Cat = 'Network';     Title = 'Ephemeral port exhaustion events (Event 4266)'; Src = 'System event log' },
+        @{ Name = 'CpuThrottlingEvents'; Id = 'CPU_THROTTLE';       Cat = 'Hardware';    Title = 'CPU throttling events'; Src = 'System event log' },
+        @{ Name = 'CodeIntegrityBlocks'; Id = 'CODE_INTEGRITY_BLOCK'; Cat = 'Security';  Title = 'Windows Code Integrity blocked a driver or DLL load'; Src = 'Microsoft-Windows-CodeIntegrity/Operational' }
     )
     foreach ($gd in $groupDefs) {
         $ev = @((& $getEvents $gd.Name) | Where-Object { $_.TimeCreated })
@@ -3653,6 +3885,91 @@ function Resolve-DcDiagnosticFindings {
         & $addLead "Optional deep kernel stack decoding: protected dump folder(s) ($folders) require an Administrator shell and WinDbg/CDB." "Crash dump location found ($folders)" 'Direct'
     }
 
+    # (e) Platform, PCIe Link, BIOS, Migration Residue, and Crash Dump Readiness Leads
+    $ev41Zero = @($ev41 | Where-Object { $_.BugcheckCode -eq 0 })
+    $hasWheaPcie = @(& $getEvents 'PcieWheaErrors').Count -gt 0
+    $hasTdrEv = @(& $getEvents 'TdrEvents').Count -gt 0
+    $hasDispHotplug = @(& $getEvents 'DisplayHotplugEvents').Count -gt 0
+    $hasAppCrash = @(& $getEvents 'AppCrashes').Count -gt 0
+    $hasBugCheck = @(& $getEvents 'KernelBugChecks').Count -gt 0
+    $hasEngineCrash = @($EngineLogs).Count -gt 0
+    $hasStabilityFault = ($hasWheaPcie -or $hasTdrEv -or $ev41Zero.Count -gt 0 -or $hasBugCheck -or $hasAppCrash -or $hasEngineCrash)
+
+    if ($ev41Zero.Count -gt 0 -and $tel -and $tel.PSObject.Properties['CrashDumpReadiness'] -and $tel.CrashDumpReadiness) {
+        $cdr = $tel.CrashDumpReadiness
+        if (-not $cdr.IsDumpReady) {
+            & $addLead "Crash dump configuration prevents dump capture ($($cdr.Issues -join '; ')). Enable Automatic or Small memory dumps and ensure a System-Managed pagefile on the OS drive." "Kernel-Power 41 (BugcheckCode 0) with $($cdr.CrashDumpMode)" 'Direct'
+        } elseif ($ev41Zero.Count -ge 2 -and -not $cdr.CrashOnCtrlScroll) {
+            & $addLead "Repeated hard freezes left no minidumps (BugcheckCode 0). If the keyboard still responds partially during a freeze, enabling Windows CrashOnCtrlScroll lets you force a manual memory dump for WinDbg analysis." "Multiple Kernel-Power 41 hard freezes with 0 dumps" 'Contextual'
+        }
+    }
+
+    if ($GpuHealth -and $GpuHealth.PSObject.Properties['Gpus'] -and $GpuHealth.Gpus) {
+        foreach ($hg in @($GpuHealth.Gpus)) {
+            if ($hg.PSObject.Properties['IsPcieWidthDegraded'] -and $hg.IsPcieWidthDegraded) {
+                & $addLead "PCIe lane width on $($hg.Name) is degraded: negotiated x$($hg.PcieCurrentLinkWidth) instead of max x$($hg.PcieMaxLinkWidth) ($($hg.PcieLinkSummary)). Reseat the GPU, check primary x16 slot/latching, or bypass any PCIe riser cable." "PCIe Link Width x$($hg.PcieCurrentLinkWidth) < Max x$($hg.PcieMaxLinkWidth)" 'Direct'
+            }
+            if ((($hg.PSObject.Properties['IsPcieGen5Active'] -and $hg.IsPcieGen5Active) -or ($hg.PSObject.Properties['IsPcieGen5Capable'] -and $hg.IsPcieGen5Capable)) -and ($hasWheaPcie -or $hasTdrEv -or $ev41Zero.Count -gt 0)) {
+                & $addLead "$($hg.Name) is on a PCIe Gen 5 link ($($hg.PcieLinkSummary)). On older Gen 5/Gen 4 motherboards, test manually locking the primary PCIe x16 slot to Gen 4 in BIOS and disabling BIOS PCIe ASPM to rule out link-training instability." "PCIe Gen 5 GPU + WHEA/TDR/Freeze events" 'Contextual'
+            }
+        }
+        $highBoostGpus = @($GpuHealth.Gpus | Where-Object { $_ -and $_.PSObject.Properties['IsHighBoostCard'] -and $_.IsHighBoostCard })
+        if ($highBoostGpus.Count -gt 0 -and ($ev41Zero.Count -gt 0 -or $hasTdrEv)) {
+            $hbNames = (@($highBoostGpus | ForEach-Object { $_.Name }) -join ', ')
+            $amdBoostNote = if (@($highBoostGpus | Where-Object { $_.Vendor -eq 'AMD' }).Count -gt 0) {
+                " Also check AMD Adrenalin Tuning to verify the GPU max frequency matches the card's official boost spec."
+            } else { "" }
+            & $addLead "High-draw GPU ($hbNames) alongside sudden restarts or TDR timeouts: verify the card uses separate, dedicated PCIe power cables from the PSU (not a single daisy-chained/pigtail cable).$amdBoostNote" "High-draw GPU + power/timeout events" 'Contextual'
+        }
+    }
+
+    if ($GpuHealth) {
+        $ghostItems = if ($GpuHealth.PSObject.Properties['GhostGpuDrivers'] -and $GpuHealth.GhostGpuDrivers) { @($GpuHealth.GhostGpuDrivers) } else { @() }
+        if ($ghostItems.Count -gt 0) {
+            & $addLead "Cross-vendor GPU migration residue detected: $($ghostItems -join '; '). Cleanly purge residual vendor services/layers (DDU in Safe Mode for the previous GPU vendor)." "Active GPU vendor mismatch residue" 'Direct'
+        }
+    }
+
+    if ($DisplayHealth) {
+        if ($DisplayHealth.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $DisplayHealth.HasMixedGpuDisplayRouting -and $DisplayHealth.MixedGpuRoutingDetails) {
+            & $addLead $DisplayHealth.MixedGpuRoutingDetails "Display outputs routed across iGPU and discrete GPU" 'Direct'
+        }
+        if ($DisplayHealth.PSObject.Properties['HasRefreshRateMismatch'] -and $DisplayHealth.HasRefreshRateMismatch -and ($hasTdrEv -or $hasDispHotplug -or $hasAppCrash -or $hasEngineCrash)) {
+            & $addLead "$($DisplayHealth.RefreshRateMismatchDetails) Test matching both monitors to the same refresh rate, isolating one monitor temporarily, or disabling DWM MPO." "Mismatched multi-monitor refresh rates + display/GPU events" 'Contextual'
+        }
+    }
+
+    if ($MemoryHealth) {
+        if ($MemoryHealth.PSObject.Properties['HasSuboptimalSlotPopulation'] -and $MemoryHealth.HasSuboptimalSlotPopulation -and $MemoryHealth.SlotPopulationNote) {
+            & $addLead $MemoryHealth.SlotPopulationNote "DIMM slot population check ($($MemoryHealth.Summary))" 'Direct'
+        }
+        if ($MemoryHealth.PSObject.Properties['HasMismatchedModules'] -and $MemoryHealth.HasMismatchedModules -and $MemoryHealth.MismatchNote) {
+            & $addLead $MemoryHealth.MismatchNote "Mismatched memory modules ($($MemoryHealth.Summary))" 'Contextual'
+        }
+        if ($MemoryHealth.PSObject.Properties['IsExpoOrXmpActive'] -and $MemoryHealth.IsExpoOrXmpActive -and $hasStabilityFault) {
+            $jedecHint = if ($MemoryHealth.MemoryType -eq 'DDR5') { "4800 MT/s JEDEC" } else { "default JEDEC speed" }
+            & $addLead "$($MemoryHealth.MemoryType) memory is running an overclock profile ($($MemoryHealth.ConfiguredClockSpeed) MT/s EXPO/XMP) alongside logged crashes/timeouts. Temporarily test at $jedecHint in BIOS to rule out memory-controller instability." "$($MemoryHealth.MemoryType) @ $($MemoryHealth.ConfiguredClockSpeed) MT/s + stability events" 'Contextual'
+        }
+    }
+
+    if ($AntiCheatHealth -and $AntiCheatHealth.PSObject.Properties['HasAntiCheatConflictRisk'] -and $AntiCheatHealth.HasAntiCheatConflictRisk -and @($AntiCheatHealth.Issues).Count -gt 0) {
+        & $addLead (@($AntiCheatHealth.Issues) -join ' ') "Anti-cheat & Windows security posture check" 'Direct'
+    }
+
+    $ciBlocks = @(& $getEvents 'CodeIntegrityBlocks')
+    if ($ciBlocks.Count -gt 0) {
+        $ciFiles = (@($ciBlocks | ForEach-Object { Protect-DcTelemetryText $_.BlockedFile } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 4) -join ', ')
+        & $addLead "Windows Code Integrity blocked $($ciBlocks.Count) driver/DLL load(s) ($ciFiles). Check for anti-cheat blocks, HVCI driver incompatibility, or unsigned/corrupted files." "CodeIntegrity/Operational block events" 'Direct'
+    }
+
+    if ($AmdSoftwareContext -and $AmdSoftwareContext.PSObject.Properties['HasIssues'] -and $AmdSoftwareContext.HasIssues -and @($AmdSoftwareContext.Issues).Count -gt 0) {
+        & $addLead (@($AmdSoftwareContext.Issues) -join ' ') "AMD Ryzen Master / Adrenalin driver context" 'Direct'
+    }
+
+    if ($MotherboardHealth -and $MotherboardHealth.PSObject.Properties['IsBiosPlatformAdvisory'] -and $MotherboardHealth.IsBiosPlatformAdvisory -and $hasStabilityFault) {
+        & $addLead "$($MotherboardHealth.BiosAdvisoryReason) Check motherboard vendor BIOS release notes for PCIe / GOP / microcode updates." "Motherboard BIOS $($MotherboardHealth.BiosVersion) ($($MotherboardHealth.BiosReleaseDate))" 'Contextual'
+    }
+
     $leadRank = { param($l) if ($l.BasedOn -like 'Bugcheck at*') { 0 } elseif ($l.BasedOn -like 'Crash dump location*' -or $l.BasedOn -like 'GPU watchdog*') { 1 } elseif ($l.BasedOn -like 'Kernel-Power 41*') { 2 } else { 3 } }
     $idx = 0
     $leads = @($leads | ForEach-Object { [PSCustomObject]@{ Item = $_; Rank = (& $leadRank $_); Idx = $idx++ } } | Sort-Object Rank, Idx | ForEach-Object { $_.Item })
@@ -3719,4 +4036,4 @@ function Resolve-DcDiagnosticFindings {
 
 Set-Alias -Name Invoke-DcResolvedTimeoutAnalysis -Value Find-DcResolvedIncidentHistory
 
-Export-ModuleMember -Function Get-DcFastStartupStatus, Get-DcSystemTelemetry, Get-DcEventXmlData, Get-DcWinEventsTargeted, Get-DcBugCheckMeaning, Get-DcBugCheckExplanation, Get-DcGraphicsDriverSettings, Get-DcPciePowerManagementStatus, Find-DcLatestIncident, Get-DcWerReportArchive, Get-DcRegistryKeyLastWriteTime, Get-DcSystemChangeHistory, Find-DcResolvedIncidentHistory, Resolve-DcDiagnosticFindings, Protect-DcTelemetryText -Alias Invoke-DcResolvedTimeoutAnalysis
+Export-ModuleMember -Function Get-DcFastStartupStatus, Get-DcCrashDumpReadiness, Get-DcSystemTelemetry, Get-DcEventXmlData, Get-DcWinEventsTargeted, Get-DcBugCheckMeaning, Get-DcBugCheckExplanation, Get-DcGraphicsDriverSettings, Get-DcPciePowerManagementStatus, Find-DcLatestIncident, Get-DcWerReportArchive, Get-DcRegistryKeyLastWriteTime, Get-DcSystemChangeHistory, Find-DcResolvedIncidentHistory, Resolve-DcDiagnosticFindings, Protect-DcTelemetryText -Alias Invoke-DcResolvedTimeoutAnalysis

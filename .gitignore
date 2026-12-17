@@ -9,6 +9,9 @@ DriverCheck_SupportBundle_*.zip
 
 # Build release output
 dist/
+app/**/bin/
+app/**/obj/
+.vs/
 
 # Crash dumps and debugger symbols
 *.dmp

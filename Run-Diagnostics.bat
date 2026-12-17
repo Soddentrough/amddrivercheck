@@ -9,7 +9,7 @@ PowerShell.exe -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -Path 
 :menu
 cls
 echo ========================================================================
-echo   DriverCheck - Game ^& PC Crash Troubleshooter (v4.5.0)
+echo   DriverCheck - Game ^& PC Crash Troubleshooter (v5.0.0)
 echo ========================================================================
 echo.
 echo   [1] Crash check and Report (Recommended)
@@ -68,10 +68,14 @@ if not errorlevel 1 (
     PowerShell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Analyze-LatestCrash.ps1" %DC_ARGS%
     exit /b
 )
-if exist "%SystemRoot%\Minidump" (
+if exist "%SystemRoot%\Minidump" set "HAS_PROTECTED_DUMPS=1"
+if exist "%SystemRoot%\LiveKernelReports" set "HAS_PROTECTED_DUMPS=1"
+if exist "%SystemRoot%\MEMORY.DMP" set "HAS_PROTECTED_DUMPS=1"
+if defined HAS_PROTECTED_DUMPS (
     echo.
-    echo [i] C:\WINDOWS\Minidump exists, which requires Administrator access to read.
-    echo     Without Administrator access, Event Logs still work, but Blue Screen .dmp files are skipped.
+    echo [i] Protected Windows crash dump folders exist ^(Minidump / LiveKernelReports / MEMORY.DMP^),
+    echo     which require Administrator access to read.
+    echo     Without Administrator access, Event Logs still work, but kernel .dmp files are skipped.
     set "elevate="
     set /p elevate="Run this scan as Administrator to read Windows crash dumps? [Y/n]: "
     if "!elevate!"=="" set "elevate=Y"

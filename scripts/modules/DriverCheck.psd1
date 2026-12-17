@@ -1,6 +1,6 @@
 ﻿@{
     RootModule        = 'DriverCheck.psm1'
-    ModuleVersion     = '4.5.0'
+    ModuleVersion     = '5.0.0'
     GUID              = '8f4c2e91-7a5b-4d3e-9c12-6b8a0e5d1f34'
     Author            = 'DriverCheck Contributors'
     CompanyName       = 'DriverCheck'

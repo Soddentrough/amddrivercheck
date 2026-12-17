@@ -159,7 +159,13 @@ param(
     [switch]$NoInteractive,
 
     [Parameter(Mandatory = $false)]
-    [switch]$PassThru
+    [switch]$PassThru,
+
+    [Parameter(Mandatory = $false)]
+    [string]$OutputDir = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$EmitProgress
 )
 
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -178,6 +184,23 @@ if (Test-Path $rootModule) {
     Import-Module (Join-Path $modulesDir "DcRemediation.psm1") -Force
     Import-Module (Join-Path $modulesDir "DcReportGenerator.psm1") -Force
 Import-Module (Join-Path $modulesDir "DcCrashForensics.psm1") -Force
+}
+
+$emitProgressActive = ($EmitProgress -or $env:DRIVERCHECK_PROGRESS -eq '1')
+function Write-DcProgressMarker {
+    param([int]$Stage, [int]$Total, [string]$Label)
+    if ($emitProgressActive) {
+        $payload = [PSCustomObject]@{ stage = $Stage; total = $Total; label = $Label } | ConvertTo-Json -Compress
+        Write-Host "@@DC_PROGRESS@@$payload"
+    }
+}
+
+$resolvedOutputDir = $null
+if (-not [string]::IsNullOrWhiteSpace($OutputDir)) {
+    if (-not (Test-Path -LiteralPath $OutputDir)) {
+        New-Item -Path $OutputDir -ItemType Directory -Force | Out-Null
+    }
+    $resolvedOutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 }
 
 $isCustomHours = ($PSBoundParameters.ContainsKey('Hours') -and $Hours -gt 0)
@@ -307,105 +330,6 @@ if ($InvestigateResolved) {
 }
 
 # =========================================================================
-# DEDICATED ACTION / REMEDIATION SWITCHES
-# =========================================================================
-
-if ($ExpandUdpPorts -and -not $RepairNetwork) {
-    Write-Host "`n=== WINDOWS UDP EPHEMERAL PORT SPACE OPTIMIZER ===" -ForegroundColor Magenta
-    Repair-DcUdpPortRange
-    exit 0
-}
-
-if ($RepairNetwork) {
-    Write-Host "`n=== NETWORK ADAPTER STABILITY OPTIMIZER ===" -ForegroundColor Magenta
-    Repair-DcEthernetSettings -Speed $Speed -ExpandUdpPorts:$ExpandUdpPorts
-    exit 0
-}
-
-if ($CleanConfig) {
-    Write-Host "`n=== GAME CONFIGURATION & CACHE CLEANER (WITH BACKUPS) ===" -ForegroundColor Magenta
-    Clear-DcGameConfig -Game $Game -Backup
-    Write-Host "`n[DONE] Game configuration cleaning complete." -ForegroundColor Green
-    exit 0
-}
-
-if ($CleanShaderCache) {
-    Write-Host "`n=== DIRECTX & GPU SHADER CACHE PURGE ===" -ForegroundColor Magenta
-    Clear-DcShaderCache -Target $ShaderTarget
-    Write-Host "`n[DONE] Shader cache cleaning complete." -ForegroundColor Green
-    exit 0
-}
-
-if ($CleanSteamCache) {
-    Write-Host "`n=== STEAM CEF HTML BROWSER CACHE CLEANER ===" -ForegroundColor Magenta
-    Clear-DcSteamCache -KillRunningSteam:$KillHungSteam
-    exit 0
-}
-
-if ($KillHungSteam) {
-    Write-Host "`n=== HUNG / ZOMBIE PROCESS TERMINATOR ===" -ForegroundColor Magenta
-    Stop-DcZombieProcesses
-    Write-Host "`n[DONE] Process termination routine complete." -ForegroundColor Green
-    exit 0
-}
-
-if ($FixDrivers) {
-    Write-Host "`n=== GPU DRIVER STORE ALIGNMENT & DOWNGRADE PROTECTION ===" -ForegroundColor Magenta
-    Repair-DcAmdDriverAlignment -BlockWindowsUpdateDrivers
-    exit 0
-}
-
-if ($DisablePciePowerSavings) {
-    & (Join-Path $PSScriptRoot "scripts\Repair-PciePowerSettings.ps1")
-    exit 0
-}
-
-if ($DisableRogueDrivers) {
-    & (Join-Path $PSScriptRoot "scripts\Disable-RogueKernelDrivers.ps1")
-    exit 0
-}
-
-if ($RepairGpuSleep) {
-    & (Join-Path $PSScriptRoot "scripts\Repair-GpuSleepSettings.ps1") -DisableUlps:$DisableUlps
-    exit 0
-}
-
-# =========================================================================
-# SPECIALIZED AUDIT MODES
-# =========================================================================
-
-if ($AuditPower) {
-    $pwrHours = if ($isCustomHours) { $Hours } else { 48 }
-    & (Join-Path $PSScriptRoot "scripts\Get-PowerAndSleepDiagnostics.ps1") -Hours $pwrHours
-    exit 0
-}
-
-if ($AuditDevices) {
-    & (Join-Path $PSScriptRoot "scripts\Get-PnpDeviceDiagnostics.ps1")
-    exit 0
-}
-
-if ($AuditBluetooth) {
-    & (Join-Path $PSScriptRoot "scripts\Get-BluetoothDiagnostics.ps1")
-    exit 0
-}
-
-if ($AuditDisplays) {
-    & (Join-Path $PSScriptRoot "scripts\Get-DisplayDiagnostics.ps1")
-    exit 0
-}
-
-if ($AuditKernelDrivers) {
-    & (Join-Path $PSScriptRoot "scripts\Disable-RogueKernelDrivers.ps1")
-    exit 0
-}
-
-if ($AuditMotherboard) {
-    & (Join-Path $PSScriptRoot "scripts\Get-MotherboardAndChipsetDiagnostics.ps1")
-    exit 0
-}
-
-# =========================================================================
 # MAIN UNIFIED 4-TIER DIAGNOSTIC FLOW
 # =========================================================================
 
@@ -413,7 +337,7 @@ if (-not $Quiet) {
     Write-Host ""
     Write-Host "  +------------------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host "  |            DriverCheck - Game & PC Crash Troubleshooter              |" -ForegroundColor Cyan
-    Write-Host "  |                  Crash Check & Report (v4.5.0)                       |" -ForegroundColor Cyan
+    Write-Host "  |                  Crash Check & Report (v5.0.0)                       |" -ForegroundColor Cyan
     Write-Host "  +------------------------------------------------------------------------+" -ForegroundColor Cyan
     if ($scanMode -eq "InvestigateResolved") {
         Write-Host "  Scan Mode:    Historical Resolution Analysis (Past $MaxLookbackDays Days)" -ForegroundColor Cyan
@@ -442,6 +366,7 @@ if (-not $Quiet) {
 # -------------------------------------------------------------------------
 # TIER 1: CRASH DUMPS & BINARY THREAD INSPECTION
 # -------------------------------------------------------------------------
+Write-DcProgressMarker -Stage 1 -Total 5 -Label "Checking crash dumps..."
 if (-not $Quiet) {
     Write-Host "========================================================================" -ForegroundColor Magenta
     Write-Host "  [1/4] CHECKING CRASH DUMPS" -ForegroundColor Magenta
@@ -461,6 +386,15 @@ foreach ($probe in @((Join-Path $env:SystemRoot "Minidump"), (Join-Path $env:Sys
         } catch {
             $blockedDumpFolders.Add($probe)
         }
+    }
+}
+$memDmpProbe = Join-Path $env:SystemRoot "MEMORY.DMP"
+if (Test-Path -LiteralPath $memDmpProbe -ErrorAction SilentlyContinue) {
+    try {
+        $fsProbe = [System.IO.File]::Open($memDmpProbe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $fsProbe.Dispose()
+    } catch {
+        $blockedDumpFolders.Add($memDmpProbe)
     }
 }
 if (-not $Quiet -and -not $isCurrentAdmin -and $blockedDumpFolders.Count -gt 0) {
@@ -566,6 +500,7 @@ if (-not $Quiet) { Write-Host "" }
 # -------------------------------------------------------------------------
 # TIER 2: APPLICATION & GAME ENGINE LOGS
 # -------------------------------------------------------------------------
+Write-DcProgressMarker -Stage 2 -Total 5 -Label "Inspecting game and Steam logs..."
 if (-not $Quiet) {
     Write-Host "========================================================================" -ForegroundColor Magenta
     Write-Host "  [2/4] CHECKING GAME & STEAM LOGS" -ForegroundColor Magenta
@@ -602,6 +537,7 @@ if (-not $Quiet) { Write-Host "" }
 # -------------------------------------------------------------------------
 # TIER 3: SYSTEM LOGS & HARDWARE TELEMETRY
 # -------------------------------------------------------------------------
+Write-DcProgressMarker -Stage 3 -Total 5 -Label "Scanning Windows event logs..."
 if (-not $Quiet) {
     Write-Host "========================================================================" -ForegroundColor Magenta
     Write-Host "  [3/4] CHECKING WINDOWS EVENT LOGS (GPU, POWER & NETWORK)" -ForegroundColor Magenta
@@ -623,9 +559,26 @@ if (-not $Quiet) {
         Write-Host "  [i] Config: PCIe Link State Power Management is disabled" -ForegroundColor Gray
     }
 
+    if ($telemetry.PSObject.Properties['CrashDumpReadiness'] -and $telemetry.CrashDumpReadiness) {
+        $cdrColor = if ($telemetry.CrashDumpReadiness.IsDumpReady) { [ConsoleColor]::Gray } else { [ConsoleColor]::Yellow }
+        Write-Host "  [i] Config: Crash Dump Readiness - $($telemetry.CrashDumpReadiness.Summary)" -ForegroundColor $cdrColor
+        foreach ($cdrIssue in @($telemetry.CrashDumpReadiness.Issues)) {
+            Write-Host "      [!] $cdrIssue" -ForegroundColor Yellow
+        }
+    }
+
     if ($telemetry.WheaErrors.Count -gt 0) {
         foreach ($w in $telemetry.WheaErrors) {
-            Write-Host "  [!] WHEA Hardware Error [$($w.TimeCreated)]: $($w.Message)" -ForegroundColor Red
+            $wTarget = if ($w.PSObject.Properties['ResolvedDevice'] -and $w.ResolvedDevice) {
+                $bdfP = if ($w.PSObject.Properties['Bdf'] -and $w.Bdf) { " [$($w.Bdf)]" } else { "" }
+                " ($($w.ResolvedDevice)$bdfP)"
+            } else { "" }
+            Write-Host "  [!] WHEA Hardware Error$wTarget [$($w.TimeCreated)]: $($w.Message)" -ForegroundColor Red
+        }
+    }
+    if ($telemetry.PSObject.Properties['PlatformPowerEvents'] -and $telemetry.PlatformPowerEvents.Count -gt 0) {
+        foreach ($ppe in ($telemetry.PlatformPowerEvents | Select-Object -First 3)) {
+            Write-Host "  [!] Platform Power / ACPI / PMC [$($ppe.TimeCreated)]: $($ppe.Message)" -ForegroundColor Yellow
         }
     }
     if ($telemetry.TdrEvents.Count -gt 0) {
@@ -701,6 +654,7 @@ if (-not $Quiet) {
 # -------------------------------------------------------------------------
 # TIER 4: SYSTEM HARDWARE & CONFIGURATION
 # -------------------------------------------------------------------------
+Write-DcProgressMarker -Stage 4 -Total 5 -Label "Checking hardware, drivers, and storage..."
 if (-not $Quiet) {
     Write-Host "========================================================================" -ForegroundColor Magenta
     Write-Host "  [4/4] CHECKING HARDWARE & DRIVER STATUS" -ForegroundColor Magenta
@@ -710,30 +664,45 @@ if (-not $Quiet) {
 
 $pnpIssues = Get-DcPnpHealth
 $gpuHealth = Get-DcGpuDriverHealth
-$mbHealth = Get-DcMotherboardAndChipsetHealth
+$mbHealth = Get-DcMotherboardAndChipsetHealth -Gpus @($gpuHealth.Gpus)
 $memHealth = Get-DcMemoryHealth
 $storageHealth = Get-DcStorageHealth
 $diskHealth = Get-DcPhysicalDiskHealth
 $wheaEvents = @(Get-DcWheaEvents)
 $netHealth = Get-DcNetworkHealth
-$displayHealth = Get-DcDisplayDiagnostics
+$displayHealth = Get-DcDisplayDiagnostics -Gpus @($gpuHealth.Gpus)
 $kernelDriverHealth = Get-DcProblematicKernelDrivers
+$antiCheatHealth = Get-DcAntiCheatAndSecurityHealth -RogueDrivers @($kernelDriverHealth.Drivers)
+$isAmdPlatform = ($mbHealth.IsAmdCpu -or (@($gpuHealth.Gpus | Where-Object { $_.Vendor -eq 'AMD' }).Count -gt 0))
+$amdSoftwareContext = Get-DcAmdSoftwareContext -IsAmdPlatform $isAmdPlatform
 
 if (-not $Quiet) {
     # Motherboard & Chipset Overview
     Write-Host "  Motherboard : $($mbHealth.MotherboardManufacturer) $($mbHealth.MotherboardProduct) $($mbHealth.MotherboardVersion)" -ForegroundColor White
     $biosAgeStr = if ($mbHealth.BiosAgeYears) { " ($($mbHealth.BiosAgeYears) yrs old)" } else { "" }
-    Write-Host "  BIOS        : $($mbHealth.BiosVersion) | Released: $($mbHealth.BiosReleaseDate)$biosAgeStr" -ForegroundColor $(if ($mbHealth.IsBiosOutdated) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White })
+    Write-Host "  BIOS        : $($mbHealth.BiosVersion) | Released: $($mbHealth.BiosReleaseDate)$biosAgeStr" -ForegroundColor $(if ($mbHealth.IsBiosOutdated -or ($mbHealth.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mbHealth.IsBiosPlatformAdvisory)) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White })
+    if ($mbHealth.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mbHealth.IsBiosPlatformAdvisory -and $mbHealth.BiosAdvisoryReason) {
+        Write-Host "  [i] BIOS Advisory: $($mbHealth.BiosAdvisoryReason)" -ForegroundColor Yellow
+    }
     Write-Host "  Chipset     : $($mbHealth.Summary)" -ForegroundColor $(if ($mbHealth.IsHealthy) { [ConsoleColor]::Green } else { [ConsoleColor]::Yellow })
     if ($mbHealth.MissingControllers.Count -gt 0) {
         Write-Host "  [i] Devices without a loaded driver: $($mbHealth.MissingControllers -join ', ')" -ForegroundColor Red
     }
 
     # System Memory (RAM)
-    $memColor = if ($memHealth.IsRunningBaseJedec) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White }
+    $memColor = if ($memHealth.IsRunningBaseJedec -or $memHealth.HasSuboptimalSlotPopulation -or $memHealth.HasMismatchedModules) { [ConsoleColor]::Yellow } else { [ConsoleColor]::White }
     Write-Host "  RAM         : $($memHealth.Summary)" -ForegroundColor $memColor
     if ($memHealth.IsRunningBaseJedec) {
         Write-Host "  [i] RAM configured speed is $($memHealth.ConfiguredClockSpeed) MT/s; module rated speed is $($memHealth.MaxSpeed) MT/s." -ForegroundColor Gray
+    }
+    if ($memHealth.PSObject.Properties['IsExpoOrXmpActive'] -and $memHealth.IsExpoOrXmpActive) {
+        Write-Host "  [i] Config: $($memHealth.MemoryType) EXPO/XMP overclock profile is active ($($memHealth.ConfiguredClockSpeed) MT/s)." -ForegroundColor Gray
+    }
+    if ($memHealth.PSObject.Properties['HasSuboptimalSlotPopulation'] -and $memHealth.HasSuboptimalSlotPopulation -and $memHealth.SlotPopulationNote) {
+        Write-Host "  [!] RAM Slots: $($memHealth.SlotPopulationNote)" -ForegroundColor Yellow
+    }
+    if ($memHealth.PSObject.Properties['HasMismatchedModules'] -and $memHealth.HasMismatchedModules -and $memHealth.MismatchNote) {
+        Write-Host "  [!] RAM Kit: $($memHealth.MismatchNote)" -ForegroundColor Yellow
     }
 
     # Storage Free Space
@@ -765,7 +734,11 @@ if (-not $Quiet) {
     if ($wheaEvents.Count -gt 0) {
         Write-Host "  [!] WHEA hardware error events (last 30 days): $($wheaEvents.Count)" -ForegroundColor Red
         foreach ($we in ($wheaEvents | Sort-Object TimeCreated -Descending | Select-Object -First 5)) {
-            Write-Host "      [$($we.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'))] Event $($we.Id) ($($we.Level)): $($we.Message)" -ForegroundColor Red
+            $weDev = if ($we.PSObject.Properties['ResolvedDevice'] -and $we.ResolvedDevice) {
+                $weBdf = if ($we.PSObject.Properties['Bdf'] -and $we.Bdf) { " [$($we.Bdf)]" } else { "" }
+                " -> $($we.ResolvedDevice)$weBdf"
+            } else { "" }
+            Write-Host "      [$($we.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'))] Event $($we.Id) ($($we.Level))$weDev`: $($we.Message)" -ForegroundColor Red
         }
     } else {
         Write-Host "  [ OK ] No WHEA hardware error events (CPU/memory/PCIe) in the last 30 days." -ForegroundColor Green
@@ -788,9 +761,30 @@ if (-not $Quiet) {
         Write-Host "    +- Driver Version: $dispVer$instDateStr | Package Date: $pkgDateStr" -ForegroundColor DarkGray
         $installTypeStr = if ($g.AmdInstallType) { " | Install: $($g.AmdInstallType)" } else { "" }
         Write-Host "    +- Provider:       $($g.Provider) | Status: $($g.Status)$installTypeStr" -ForegroundColor DarkGray
+        if ($g.PSObject.Properties['PcieLinkSummary'] -and $g.PcieLinkSummary) {
+            $bdfStr = if ($g.PSObject.Properties['PcieBdf'] -and $g.PcieBdf) { " [BDF $($g.PcieBdf)]" } else { "" }
+            $pcieCol = if ($g.PSObject.Properties['IsPcieWidthDegraded'] -and $g.IsPcieWidthDegraded) { [ConsoleColor]::Red } else { [ConsoleColor]::DarkGray }
+            Write-Host "    +- PCIe Link:      $($g.PcieLinkSummary)$bdfStr" -ForegroundColor $pcieCol
+            if ($g.PSObject.Properties['IsPcieWidthDegraded'] -and $g.IsPcieWidthDegraded) {
+                Write-Host "       [!] Negotiated PCIe width x$($g.PcieCurrentLinkWidth) is below card max x$($g.PcieMaxLinkWidth)!" -ForegroundColor Red
+            }
+        }
+        $vbiosTxt = if ($g.PSObject.Properties['VbiosVersion'] -and $g.VbiosVersion) { $g.VbiosVersion } else { "Unknown" }
+        $irqTxt = if ($g.PSObject.Properties['InterruptMode'] -and $g.InterruptMode) { $g.InterruptMode } else { "Unknown" }
+        Write-Host "    +- VBIOS / IRQ:    $vbiosTxt | $irqTxt" -ForegroundColor DarkGray
         if ($g.CrashDefenderActive) {
             Write-Host "    +- Note: AMD Crash Defender service (AMDFendrSR) is active" -ForegroundColor DarkGray
         }
+    }
+
+    if ($gpuHealth.PSObject.Properties['GpuAudio'] -and $gpuHealth.GpuAudio) {
+        $audCol = if ($gpuHealth.GpuAudio.HasIssues) { [ConsoleColor]::Red } else { [ConsoleColor]::DarkGray }
+        Write-Host "  GPU Audio    : $($gpuHealth.GpuAudio.Summary)" -ForegroundColor $audCol
+    }
+    if ($gpuHealth.PSObject.Properties['VulkanLayers'] -and $gpuHealth.VulkanLayers) {
+        $vk = $gpuHealth.VulkanLayers
+        $vkCol = if ($vk.HasIssues) { [ConsoleColor]::Yellow } else { [ConsoleColor]::DarkGray }
+        Write-Host "  Vulkan Layers: $($vk.EnabledCount) enabled layer(s) (Cross-vendor: $($vk.CrossVendorLayers.Count), Missing JSON: $($vk.MissingFileLayers.Count))" -ForegroundColor $vkCol
     }
 
     if ($gpuHealth.RebarStatus.IsSupported) {
@@ -814,9 +808,19 @@ if (-not $Quiet) {
         $dispColor = if ($d.HasTimingRisk) { [ConsoleColor]::Red } else { [ConsoleColor]::White }
         Write-Host "  Display: $($d.Name) ($($d.Connection))" -ForegroundColor $dispColor
         Write-Host "    +- Active Mode:    $($d.ActiveResolution) @ $($d.ActiveRefreshRate) Hz" -ForegroundColor DarkGray
+        if ($d.PSObject.Properties['AdapterName'] -and $d.AdapterName) {
+            $gpuTag = if ($d.PSObject.Properties['AdapterIsIntegrated'] -and $d.AdapterIsIntegrated) { " (Integrated GPU)" } else { "" }
+            Write-Host "    +- Connected GPU:  $($d.AdapterName)$gpuTag" -ForegroundColor $(if ($d.PSObject.Properties['AdapterIsIntegrated'] -and $d.AdapterIsIntegrated -and $displayHealth.HasMixedGpuDisplayRouting) { [ConsoleColor]::Yellow } else { [ConsoleColor]::DarkGray })
+        }
         if ($d.HasTimingRisk) {
             Write-Host "    [i] EDID timing heuristic matched (pixel clock / blanking thresholds); this is a heuristic, not an observed fault." -ForegroundColor Gray
         }
+    }
+    if ($displayHealth.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $displayHealth.HasMixedGpuDisplayRouting -and $displayHealth.MixedGpuRoutingDetails) {
+        Write-Host "  [!] Display Routing: $($displayHealth.MixedGpuRoutingDetails)" -ForegroundColor Yellow
+    }
+    if ($displayHealth.PSObject.Properties['HasRefreshRateMismatch'] -and $displayHealth.HasRefreshRateMismatch -and $displayHealth.RefreshRateMismatchDetails) {
+        Write-Host "  [i] Multi-Monitor Refresh: $($displayHealth.RefreshRateMismatchDetails)" -ForegroundColor Gray
     }
 
     if ($kernelDriverHealth.RogueDriversDetected) {
@@ -826,6 +830,27 @@ if (-not $Quiet) {
         }
     } else {
         Write-Host "  [i] No legacy port-I/O kernel drivers (inpoutx64/WinRing0/ENE) found." -ForegroundColor Gray
+    }
+    if ($kernelDriverHealth.PSObject.Properties['HardwareControlSuites'] -and @($kernelDriverHealth.HardwareControlSuites).Count -gt 0) {
+        $suiteNames = (@($kernelDriverHealth.HardwareControlSuites | ForEach-Object { $_.Name }) -join ', ')
+        Write-Host "  [i] Active hardware control/monitoring suite(s): $suiteNames" -ForegroundColor Cyan
+    }
+    if ($antiCheatHealth) {
+        $acCol = if ($antiCheatHealth.HasAntiCheatConflictRisk) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray }
+        Write-Host "  Security/AC : $($antiCheatHealth.Summary)" -ForegroundColor $acCol
+        foreach ($acIssue in @($antiCheatHealth.Issues)) {
+            Write-Host "  [!] Anti-Cheat/Security: $acIssue" -ForegroundColor Yellow
+        }
+    }
+    if ($telemetry.PSObject.Properties['CodeIntegrityBlocks'] -and @($telemetry.CodeIntegrityBlocks).Count -gt 0) {
+        Write-Host "  [!] Code Integrity blocked $(@($telemetry.CodeIntegrityBlocks).Count) driver/DLL load(s) in window." -ForegroundColor Yellow
+    }
+    if ($amdSoftwareContext -and ($amdSoftwareContext.HasIssues -or @($amdSoftwareContext.ActiveAdrenalinFeatures).Count -gt 0)) {
+        $amdCol = if ($amdSoftwareContext.HasIssues) { [ConsoleColor]::Yellow } else { [ConsoleColor]::Gray }
+        Write-Host "  AMD Software: $($amdSoftwareContext.Summary)" -ForegroundColor $amdCol
+        foreach ($amdi in @($amdSoftwareContext.Issues)) {
+            Write-Host "  [!] AMD Software: $amdi" -ForegroundColor Yellow
+        }
     }
 
     foreach ($net in $netHealth) {
@@ -871,7 +896,10 @@ $findingResult = Resolve-DcDiagnosticFindings `
     -SteamGameSessions $steamGameSessions `
     -UnreadableSources @($unreadableSources) `
     -EngineLogs @($engineLogs) `
-    -SteamLogs @($steamLogs)
+    -SteamLogs @($steamLogs) `
+    -MemoryHealth $memHealth `
+    -AntiCheatHealth $antiCheatHealth `
+    -AmdSoftwareContext $amdSoftwareContext
 
 $rootCauseTitle = $findingResult.RootCauseTitle
 $rootCauseDesc = $findingResult.RootCauseDescription
@@ -893,10 +921,17 @@ $forensics = $null
 $forensicsFile = $null
 try {
     $hwForSummary = [PSCustomObject]@{
-        Gpus          = @($gpuHealth.Gpus)
-        Memory        = $memHealth
-        PhysicalDisks = $diskHealth
-        WheaEvents    = $wheaEvents
+        Gpus                  = @($gpuHealth.Gpus)
+        Motherboard           = $mbHealth
+        Memory                = $memHealth
+        PhysicalDisks         = $diskHealth
+        WheaEvents            = $wheaEvents
+        GpuAudio              = $gpuHealth.GpuAudio
+        VulkanLayers          = $gpuHealth.VulkanLayers
+        HardwareControlSuites = $kernelDriverHealth.HardwareControlSuites
+        Displays              = $displayHealth
+        AntiCheat             = $antiCheatHealth
+        AmdSoftware           = $amdSoftwareContext
     }
     $forensics = Get-DcCrashForensics -Dumps @($parsedDumps) -Telemetry $telemetry -Hardware $hwForSummary -UnreadableSources @($unreadableSources) -EngineLogs @($engineLogs) -SteamLogs @($steamLogs) -SteamGameSessions @($steamGameSessions)
 } catch {
@@ -952,10 +987,15 @@ if (-not $Quiet) {
         try {
             $forensicLines = @(Format-DcCrashForensicsReport -Forensics $forensics)
             foreach ($fl in $forensicLines) { Write-Host $fl.Text -ForegroundColor $fl.Color }
-            $forensicsFile = Join-Path $PWD ("CrashForensics_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".txt")
+            $forensicsFile = if ($resolvedOutputDir) {
+                Join-Path $resolvedOutputDir "CrashForensics.txt"
+            } else {
+                Join-Path $PWD ("CrashForensics_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".txt")
+            }
             $plainText = if ($forensics.PlainSummary) { (@(Format-DcPlainSummaryReport -PlainSummary $forensics.PlainSummary) | ForEach-Object { $_.Text }) -join "`r`n" } else { "" }
             $forensicText = (($plainText, (($forensicLines | ForEach-Object { $_.Text }) -join "`r`n")) | Where-Object { $_ }) -join "`r`n"
             if ($env:USERPROFILE) { $forensicText = $forensicText.Replace($env:USERPROFILE, "%USERPROFILE%") }
+            if ($env:DRIVERCHECK_TARGET_USERPROFILE) { $forensicText = $forensicText.Replace($env:DRIVERCHECK_TARGET_USERPROFILE, "%USERPROFILE%") }
             Set-Content -LiteralPath $forensicsFile -Value $forensicText -Encoding UTF8
             Write-Host ""
             Write-Host "  [FORENSICS] Full timeline saved to: $forensicsFile" -ForegroundColor Cyan
@@ -983,10 +1023,19 @@ if (-not $Quiet) {
     Write-Host ""
 }
 
+Write-DcProgressMarker -Stage 5 -Total 5 -Label "Building diagnostic summary and reports..."
+$detectedCdbPath = if (Get-Command Find-DcCdbPath -ErrorAction SilentlyContinue) { Find-DcCdbPath } else { $null }
+
 # Compile Report Object
 $reportObject = [PSCustomObject]@{
     GeneratedAt          = Get-Date
-    Version              = "4.5.0"
+    Version              = "5.0.0"
+    IsElevated           = $isCurrentAdmin
+    BlockedDumpFolders   = @($blockedDumpFolders)
+    WinDbgAvailable      = [bool]($detectedCdbPath)
+    HtmlReportPath       = $null
+    ForensicsPath        = $forensicsFile
+    DiscordSummary       = $null
     ScanMode             = $scanMode
     HoursScanned         = if ($isCustomHours) { $Hours } else { [math]::Round(((Get-Date) - $cutoff).TotalHours, 1) }
     IncidentAnchor       = $incidentAnchor
@@ -1014,6 +1063,8 @@ $reportObject = [PSCustomObject]@{
         HybridMultiGpu             = $gpuHealth.HybridMultiGpu
         HybridMultiGpuDetails      = $gpuHealth.HybridMultiGpuDetails
         IsUlpsEnabled              = $gpuHealth.IsUlpsEnabled
+        SearchOrderConfig          = $gpuHealth.SearchOrderConfig
+        ExcludeWUDrivers           = $gpuHealth.ExcludeWUDrivers
         Motherboard                = $mbHealth
         Memory                     = $memHealth
         PhysicalDisks              = $diskHealth
@@ -1021,19 +1072,32 @@ $reportObject = [PSCustomObject]@{
         Storage                    = @($storageHealth)
         RebarStatus                = $gpuHealth.RebarStatus
         GhostGpuDrivers            = @($gpuHealth.GhostGpuDrivers)
+        StaleDriverStorePackages   = @($gpuHealth.StaleDriverStorePackages)
+        VulkanLayers               = $gpuHealth.VulkanLayers
+        GpuAudio                   = $gpuHealth.GpuAudio
         PnpIssues                  = @($pnpIssues)
         Displays                   = @($displayHealth.Displays)
+        DisplaySummary             = $displayHealth
         HighRiskDisplays           = $displayHealth.HighRiskTimingsDetected
+        AntiCheat                  = $antiCheatHealth
+        AmdSoftware                = $amdSoftwareContext
         KernelDrivers              = @($kernelDriverHealth.Drivers)
+        HardwareControlSuites      = @($kernelDriverHealth.HardwareControlSuites)
         RogueKernelDriversDetected = $kernelDriverHealth.RogueDriversDetected
         NetworkAdapters            = @($netHealth)
     }
 }
 
+if (Get-Command Get-DcDiscordSummaryText -ErrorAction SilentlyContinue) {
+    $reportObject.DiscordSummary = Get-DcDiscordSummaryText -ReportData $reportObject
+}
+
 # Export HTML if requested
 $htmlFile = $null
 if ($ExportHtml -or $OpenReport) {
-    $htmlFile = Export-DcHtmlReport -ReportData $reportObject
+    $htmlTarget = if ($resolvedOutputDir) { Join-Path $resolvedOutputDir "CrashReport.html" } else { $null }
+    $htmlFile = if ($htmlTarget) { Export-DcHtmlReport -ReportData $reportObject -OutputPath $htmlTarget } else { Export-DcHtmlReport -ReportData $reportObject }
+    $reportObject.HtmlReportPath = $htmlFile
     if (-not $Quiet) {
         Write-Host "  [HTML REPORT] Saved to: $htmlFile" -ForegroundColor Cyan
     }
@@ -1044,18 +1108,26 @@ if ($ExportHtml -or $OpenReport) {
 
 # Export JSON if requested
 if ($ExportJson) {
-    $jsonFile = Join-Path $PWD ("CrashReport_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".json")
+    $jsonFile = if ($resolvedOutputDir) {
+        Join-Path $resolvedOutputDir "CrashReport.json"
+    } else {
+        Join-Path $PWD ("CrashReport_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".json")
+    }
     $jsonText = $reportObject | ConvertTo-Json -Depth 6
     if ($env:USERPROFILE) {
         $jsonText = $jsonText.Replace($env:USERPROFILE.Replace('\', '\\'), "%USERPROFILE%")
         $jsonText = $jsonText.Replace($env:USERPROFILE, "%USERPROFILE%")
+    }
+    if ($env:DRIVERCHECK_TARGET_USERPROFILE) {
+        $jsonText = $jsonText.Replace($env:DRIVERCHECK_TARGET_USERPROFILE.Replace('\', '\\'), "%USERPROFILE%")
+        $jsonText = $jsonText.Replace($env:DRIVERCHECK_TARGET_USERPROFILE, "%USERPROFILE%")
     }
     $jsonText = $jsonText -replace '(?i)[a-zA-Z]:\\\\Users\\\\[^\\"\r\n]+', '%USERPROFILE%'
     $jsonText = $jsonText -replace '(?i)[a-zA-Z]:\\Users\\[^\\"\r\n]+', '%USERPROFILE%'
     $jsonText = $jsonText -replace '(?i)User:\s*[^\r\n"\\]+\\\\[^\r\n"\.]+', 'User: [REDACTED]'
     $jsonText = $jsonText -replace '(?i)User:\s*[^\r\n"\\]+\\[^\r\n"\.]+', 'User: [REDACTED]'
     $jsonText = $jsonText -replace '\[U:\d+:\d+\]', '[U:1:REDACTED]'
-    [System.IO.File]::WriteAllText($jsonFile, $jsonText, [System.Text.Encoding]::UTF8)
+    [System.IO.File]::WriteAllText($jsonFile, $jsonText, [System.Text.UTF8Encoding]::new($false))
     if (-not $Quiet) {
         Write-Host "  [JSON REPORT] Saved to: $jsonFile" -ForegroundColor Cyan
     }
@@ -1063,7 +1135,8 @@ if ($ExportJson) {
 
 # Export Support Bundle ZIP if requested
 if ($ExportZip) {
-    $zipFile = Export-DcSupportBundle -ReportData $reportObject
+    $zipTarget = if ($resolvedOutputDir) { Join-Path $resolvedOutputDir "DriverCheck_SupportBundle.zip" } else { $null }
+    $zipFile = if ($zipTarget) { Export-DcSupportBundle -ReportData $reportObject -ZipPath $zipTarget } else { Export-DcSupportBundle -ReportData $reportObject }
     if (-not $Quiet) {
         Write-Host "  [SUPPORT BUNDLE] Saved to: $zipFile" -ForegroundColor Green
     }

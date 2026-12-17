@@ -1,20 +1,23 @@
 # DriverCheck — Game & PC Crash Troubleshooter (`drivercheck`)
 
-> **Windows PC & game crash diagnostics.** Find the cause of game crashes, GPU driver timeouts (TDR 4101 / 0x141), black screens, network drops, and unexpected reboots, and apply targeted fixes directly from the terminal.
+> **Windows PC & game crash diagnostics.** Find the cause of Blue Screens (BSODs), GPU driver timeouts (TDR 4101 / `0x141` / `0x193`), black screens, network drops, and unexpected reboots, see what was ruled out in plain English, and apply backed-up fixes with 1-click rollback.
 
 ---
 
 ## Quick Start
 
-### Option 1: Interactive Menu (`Run-Diagnostics.bat`)
-1. Download and extract the latest release package.
-2. Double-click **`Run-Diagnostics.bat`**.
-3. Press **`[1]`** (**Crash check and Report**).
-4. An **HTML Report** (`CrashReport_<timestamp>.html`) will open in your browser, and the terminal will display an interactive menu of any recommended fixes you can apply immediately.
+### Option 1: Desktop App (`DriverCheck.exe`) — Recommended
+1. Download and extract the latest release package (or run the `DriverCheck-Setup` installer).
+2. Double-click **`DriverCheck.exe`**.
+3. Click **`Full Scan (Admin)`** to inspect Blue Screen dumps, `LiveKernelReports`, NVMe SMART health, and system logs while keeping your Steam/game profile paths intact (or **`Quick Scan`** without Admin).
+4. Review the plain-English **Verdict & Overview**, check **What This Rules Out**, apply any backed-up 1-click fixes or restore snapshots under **Fixes & Rollback**, or click **Copy Summary** / **Support ZIP** to share on Discord or Reddit.
+
+### Option 1b: Interactive Terminal Menu (`Run-Diagnostics.bat`)
+For headless/terminal use, double-click **`Run-Diagnostics.bat`** and press **`[1]`** (**Crash check and Report**). An HTML Report (`CrashReport_<timestamp>.html`) will open in your browser.
 
 ```text
 ========================================================================
-  DriverCheck - Game & PC Crash Troubleshooter (v4.5.0)
+  DriverCheck - Game & PC Crash Troubleshooter (v5.0.0)
 ========================================================================
 
   [1] Crash check and Report (Recommended)
@@ -31,17 +34,14 @@
 ========================================================================
 ```
 
-Selecting Option **`[1]`** scans backward up to 30 days to locate the most recent crash or driver timeout, correlates Windows event logs around that timestamp, opens the HTML report, and lets you run recommended fixes directly from the terminal. Option **`[2]`** scans all incidents across the past 30 days.
+Selecting Option **`[1]`** in `Run-Diagnostics.bat` scans backward up to 30 days to locate the most recent crash or driver timeout, correlates Windows event logs around that timestamp, and opens the HTML report. Option **`[2]`** scans all incidents across the past 30 days.
 
 ### Option 2: PowerShell Command Line
-Run directly from PowerShell (no administrator privileges required for scanning):
+Run directly from PowerShell (no administrator privileges required for standard-user scanning):
 
 ```powershell
-# Default: Crash check and HTML report (with interactive fix prompt)
+# Default: Crash check and HTML report
 PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -ExportHtml -OpenReport
-
-# Investigate Resolved Historical Timeouts (Clusters past episodes & correlates what fixed them)
-PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -InvestigateResolved -ExportHtml -OpenReport
 
 # Full Incident History Scan (Past 30 Days)
 PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -AllIncidents -ExportHtml
@@ -57,20 +57,20 @@ PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -ExportJs
 
 ## What `drivercheck` Checks & Reports On
 
-`drivercheck` checks crash dumps, game logs, Windows event logs, and hardware configuration:
+`drivercheck` follows an evidence-first 4-tier pipeline (`Crash Dumps` → `App & Game Logs` → `Windows Event Logs` → `Hardware & Config`):
 
 | Diagnostic Area | Checks Performed |
 | :--- | :--- |
-| **Windows Driver Overwrites** | • Checks Windows Update driver searching policy (`SearchOrderConfig`).<br>• Checks Windows Quality Update driver exclusion policies (`ExcludeWUDriversInQualityUpdate`) to see if Windows Update is replacing GPU drivers with older OEM versions. |
-| **Mismatched & Desynced Drivers** | • Detects **Dual-GPU driver version mismatch** between discrete AMD Radeon GPUs and integrated CPU graphics (a common cause of `atieclxx.exe` crashes and `0x9F` sleep hangs).<br>• Detects generic display adapter fallbacks (Microsoft Basic Display Adapter).<br>• Identifies AMD Software installation type (Driver Only vs Adrenalin Full) and active AMD Crash Defender services. |
-| **Recent Windows Updates & Hotfixes** | • Queries Windows Update Agent history (filtering out daily Defender definition updates) for recently installed Windows Quality Updates and driver packages.<br>• Checks installed Windows Hotfixes (`Win32_QuickFixEngineering`) to correlate new crashes or resolved issues with recent updates. |
-| **Historical Timeout Resolution Tracking (`-InvestigateResolved`)** | • Reconstructs historical timeout/crash episodes (`[T_first .. T_last]`) across up to 365 days using Event Logs, `WER\ReportArchive`, `LiveKernelReports`, and minidump `VS_FIXEDFILEINFO` module versions.<br>• Correlates the last incident (`T_last`) against timestamped GPU/chipset driver installs (`Kernel-PnP`, `setupapi.dev.log`, `DriverStore\FileRepository`), BIOS updates, Windows Quality Updates, and registry/power settings (`TdrDelay`, PCIe ASPM, Fast Startup, ULPS, disabled kernel drivers) to show what changed when past timeouts stopped. |
-| **Windows Event Logs (Crashes & Timeouts)** | • **GPU Driver Resets**: Display driver timeouts (Event `4101` / `0x141` / `0x117` / `0xA1000001` / `VIDEO_TDR_ERROR` / `0x193`).<br>• **PCIe Bus & Riser Errors**: `WHEA-Logger` PCIe Root Port link communication faults (Event `17`).<br>• **Kernel BugChecks**: System BSOD crash codes (`WER-SystemErrorReporting` Event `1001`).<br>• **Unexpected Shutdowns & Power Cuts**: Kernel-Power Event `41` and Event `6008`.<br>• **Virtual Memory Exhaustion**: Windows commit limit / pagefile exhaustion (`Resource-Exhaustion-Detector` Event `2004`).<br>• **Network Drops & Port Exhaustion**: NCSI connectivity drops (Event `4042`), PCI bus device resets (Event `1`), TCP/IP UDP ephemeral port exhaustion (Event `4266`), and Wi-Fi failovers. |
-| **Application & Binary Crash Dumps** | • Binary minidump parser (`MDMP`) across Windows Kernel BSODs (`C:\Windows\Minidump`), GPU watchdog live dumps (`C:\Windows\LiveKernelReports`), User-Mode WER dumps (`%LOCALAPPDATA%\CrashDumps`), Steam dumps (`Steam\dumps`), Unreal Engine (`Saved\Crashes`), and Unity.<br>• Extracts Exception Codes (`0xC0000005`, `0x887A0006`, `0xC0000409`, `0x00000000`), faulting module addresses, `VS_FIXEDFILEINFO` loaded driver/module versions, and assertion strings.<br>• Detects stuck background processes (such as headless `steam.exe` blocking relaunch). |
-| **Motherboard, BIOS & Chipset Drivers** | • Checks motherboard manufacturer, model, and BIOS release date (flags firmware >3 years old).<br>• Checks AMD Chipset Software / Intel Chipset Device Software versions.<br>• Verifies platform controller status (AMD GPIO, I2C, PCI Device Driver, PSP, 3D V-Cache / Intel MEI).<br>• Scans Plug and Play (PnP) devices for missing drivers (Code 28) and device errors (Code 43). |
-| **Display EDID Timings & Scaler Bandwidth** | • Parses binary EDID Detailed Timing Descriptors (DTDs) across HDMI and DisplayPort.<br>• Calculates pixel clocks (MHz) and vertical blanking lines to flag factory overclocks (such as 1440p 165Hz with vertical blanking >1500 lines) that exceed DisplayPort 1.2a scaler bandwidth and cause brief black screens without TDR events. |
-| **Legacy Kernel I/O Driver Check** | • Scans for legacy direct port I/O drivers (`inpoutx64.sys`, `WinRing0x64.sys`, `ene.sys`, `AsrOmgDrv.sys`, `gdrv.sys`) installed by RGB or hardware monitoring utilities.<br>• Identifies conflicts with anti-cheat software (Easy Anti-Cheat, BattlEye, Vanguard) and Windows Memory Integrity that cause `INVALID_KERNEL_HANDLE (0x93)` BSODs or freezes. |
-| **Power & PCIe ASPM Link States** | • Checks Windows **Fast Startup** (`HiberbootEnabled`), which can cause `0x9F` sleep/wake crashes.<br>• Checks **PCIe Link State Power Management (ASPM)** across active power plans, identifying low-power link states that can trigger GPU driver timeouts (TDR 4101) during idle or bursty loads. |
+| **Cause Separation & Plain-English Forensics** | • Separates incidents by layer (**GPU Driver** vs. **App / Overlay** vs. **Shader / Workload** vs. **OS / System** vs. **Device / Hardware**) with confidence levels and plain-English explanations.<br>• Reconstructs per-crash timelines (`BOOT` / `PRE` / `RUN` / `POST` phases around crash time) and summarizes **What This Rules Out** so you don't waste time reinstalling drivers unnecessarily. |
+| **Crash Dumps (`PAGEDU64`, `MDMP` & Optional WinDbg)** | • **Offline `PAGEDU64` Kernel Header Parser**: Decodes Windows BSOD BugCheck codes, all 4 parameters, OS build, crash timestamp, and uptime without requiring WinDbg.<br>• **User-Mode `MDMP` Parser & Optional Deep Stack Unwind**: Inspects `C:\Windows\Minidump`, `C:\Windows\LiveKernelReports`, `C:\Windows\MEMORY.DMP`, WER `%LOCALAPPDATA%\CrashDumps`, Steam, Unreal (`Saved\Crashes`), and Unity dumps. If Microsoft WinDbg (`cdb.exe`) is installed (or added via the app's 1-click **Install WinDbg** button), unwinds kernel call stacks and resolves `FAILURE_BUCKET_ID` and PCI `HARDWARE_ID`. |
+| **Windows Event Logs & Crash Dump Readiness** | • **GPU Driver Resets**: Display driver timeouts (`4101` / `0x141` / `0x117` / `0xA1000001` / `0x193` / `VIDEO_TDR_ERROR`).<br>• **Kernel BugChecks & Abrupt Reboots**: `WER-SystemErrorReporting` (`1001`), Kernel-Power `41`, and Event `6008`.<br>• **Virtual Memory & Network**: Commit limit exhaustion (`2004`), NCSI drops (`4042`), PCI resets (`1`), UDP port exhaustion (`4266`), and Wi-Fi failovers.<br>• **Crash Dump Readiness**: Verifies Windows dump configuration (`CrashDumpEnabled`) and OS-drive pagefile so future crashes can be captured. |
+| **GPU Drivers, PCIe Link & Migration Residue** | • Detects **Dual-GPU driver mismatch**, generic display adapter fallbacks, and Windows Update overwrite policies (`SearchOrderConfig`, `ExcludeWUDriversInQualityUpdate`).<br>• Audits **PCIe negotiated link speed/width & BDF** (flagging degraded x8/x4 widths or Gen 5 links alongside stability faults), **Resizable BAR**, **VBIOS / IRQ mode**, **GPU HDMI/DP audio endpoints**, **Vulkan implicit/explicit layers** (cross-vendor or missing JSONs), cross-vendor migration residue, and **AMD Ryzen Master / Adrenalin** stale services or custom PowerPlay overrides. |
+| **Memory (DDR5/DDR4), EXPO & DIMM Slots** | • Identifies memory generation (`DDR5` / `DDR4`) and active **EXPO/XMP** overclock profiles alongside crashes/timeouts.<br>• Flags suboptimal 2-module DIMM slot placement (single-channel or `A1+B1` instead of `A2+B2`) and mismatched capacities or part numbers. |
+| **Storage NVMe SMART & WHEA BDF Resolution** | • Reads physical disk health, NVMe wear %, temperature, and uncorrected read/write counters (`Get-StorageReliabilityCounter`, full counters unlocked with Admin), plus storage/filesystem event errors.<br>• Parses `WHEA-Logger` events (Event `17` PCIe AER, Event `18`/`19` Machine Check) and resolves PCI Bus:Device:Function (`BDF`) targets to the exact GPU, NVMe drive, or Root Port. |
+| **Motherboard, BIOS & Chipset Drivers** | • Checks motherboard model, BIOS release date/age, and platform advisories (**AM5 B650/X670/A620 AGESA**, **Intel 13th/14th Gen `0x129`/`0x12B` microcode**, and **PCIe 5.0 / RDNA 4 / Blackwell** firmware).<br>• Checks AMD/Intel chipset packages and controller status (AMD GPIO, I2C, PCI Device, PSP, 3D V-Cache / Intel MEI, PMC, Root Ports), plus PnP errors (Code 28 / Code 43). |
+| **Display Topology, EDID & GPU Routing** | • Queries active Win32 display paths for each monitor's independent resolution, refresh rate, and connected GPU adapter — flagging **multi-monitor refresh-rate mismatches** and **mixed iGPU/dGPU display routing**.<br>• Parses binary EDID Detailed Timing Descriptors (DTDs) across HDMI and DisplayPort, flagging high pixel clocks or vertical blanking (>1500 lines) on DP 1.2a scalers. |
+| **Anti-Cheat, Code Integrity & Legacy Drivers** | • Audits active kernel anti-cheats (**Riot Vanguard**, **Easy Anti-Cheat**, **BattlEye**, **FACEIT**, **EA Anti-Cheat**), UEFI **Secure Boot**, **HVCI**, **TPM**, and `Microsoft-Windows-CodeIntegrity/Operational` driver/DLL load blocks.<br>• Scans for legacy direct port I/O drivers (`inpoutx64.sys`, `WinRing0x64.sys`, `ene.sys`, `AsrOmgDrv.sys`, `gdrv.sys`, `RTCore64.sys`) that conflict with anti-cheat software or cause `0x93` BSODs, and lists active user-mode RGB/monitoring suites for context. |
+| **Power, Fast Startup & Network Adapters** | • Checks **Fast Startup** (`HiberbootEnabled`), **PCIe ASPM Link State Power Management**, `TdrDelay` / HAGS / DWM MPO, Ethernet idle power states (`e2fn.sys` / EEE / ULP), and dynamic UDP ephemeral port space. |
 
 ---
 
@@ -78,42 +78,41 @@ PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -ExportJs
 
 | Symptom | Typical Causes Checked |
 | :--- | :--- |
-| **GPU Driver Timeout (TDR 4101 / 0x141 / 0x193)** | PCIe ASPM wake latency, corrupted shader caches, short `TdrDelay` on wake, or dual-GPU driver mismatch. |
-| **Black Screen for 2–3s (No crash dump)** | DisplayPort 1.2a scaler bandwidth limit / high EDID vertical blanking (>1500 lines). |
+| **GPU Driver Timeout (TDR 4101 / 0x141 / 0x193)** | Injected overlays (`RTSSHooks`, `NahimicOSD`), shader compilation/DRED faults, PCIe ASPM wake latency, short `TdrDelay` on wake, or dual-GPU driver mismatch. |
+| **Black Screen for 2–3s (No crash dump)** | DisplayPort 1.2a scaler bandwidth limit / high EDID vertical blanking (>1500 lines) or display hotplug (`Event 1010`). |
 | **Game Freezes with Audio Still Playing** | Anti-cheat conflict with legacy RGB/fan kernel I/O drivers (`inpoutx64.sys`, `WinRing0`, `ene.sys`, `0x93`). |
-| **Game Closes to Desktop Without Error** | Steam watchdog cross-thread pipe stall (`pipes.cpp`), engine assertions, or Ethernet link drops. |
-| **PC Instantly Reboots or Powers Off** | Kernel-Power Event 41 (BugcheckCode 0), PSU transient power trips, or Fast Startup state issues. |
+| **Game Closes to Desktop Without Error** | Steam watchdog cross-thread pipe stall (`pipes.cpp`), engine assertions / `LowLevelFatalError`, anti-cheat/Code Integrity blocks, DDR5 EXPO instability, or Ethernet link drops. |
+| **PC Instantly Reboots or Powers Off** | Kernel-Power Event 41 (BugcheckCode 0), PSU transient power trips / daisy-chained PCIe GPU cables, WHEA hardware faults, or Fast Startup state issues. |
 | **Out-of-Memory / D3D Device Lost** | Windows commit limit exhaustion (Event 2004) or disabled/undersized pagefile. |
-| **BSOD 0x9F DRIVER_POWER_STATE_FAILURE** | Dual-GPU driver mismatch (AMD iGPU vs dGPU) or sleep/wake power transition failure with Fast Startup. |
+| **BSOD 0x9F DRIVER_POWER_STATE_FAILURE** | Device/driver power transition hang (`HARDWARE_ID` / blamed driver), dual-GPU mismatch, or Fast Startup sleep/wake failure. |
 
 ---
 
-## Diagnostic Report & Interactive Fixes
+## Desktop App Views & Safe Fixes
 
-Running `drivercheck` provides:
+`DriverCheck.exe` organizes diagnostics into six focused views and stores all app state cleanly under `%LOCALAPPDATA%\DriverCheck\` (`Reports\`, `Backups\`, `SymCache\`, `DumpAnalysis\`):
 
-1. **Crash Check Summary & How to Fix It**:
-   Primary and secondary findings ranked by evidence, with numbered steps and an interactive terminal prompt to apply recommended fixes immediately.
-2. **Detailed Evidence Breakdown**:
-   Exception codes (`0xC0000005`, `0x887A0006`, `0x141`, `0x193`), faulting modules, assertion strings, and correlated Windows event logs.
-3. **Hardware & Driver Status**:
-   Motherboard BIOS age, chipset driver versions, EDID monitor timings, PCIe power settings, network adapter health, and active GPU configuration.
-4. **Support Summary Export**:
-   A pre-formatted summary block at the bottom of the HTML report that can be copied for **Discord** or **Reddit**, plus clickable buttons to copy individual fix commands.
+1. **Verdict & Overview**: Plain-English status hero, clickable KPI cards, Cause Separation cards, **What This Rules Out**, **Recommended Next Checks** with inline 1-click fix/tool buttons, and contextual prompts when Admin or WinDbg would unlock more detail.
+2. **Timeline & Forensics**: Crash-by-crash timeline (`BOOT` / `PRE` / `RUN` / `POST` phases, `T-` / `T+` offsets, `CRASH / HANG POINT` divider) with a **"Hide boot & post-reboot noise"** toggle and non-fatal GPU/display history.
+3. **Hardware & Drivers**: Dedicated tables for GPUs, PCIe links, NVMe SMART counters, WHEA events, displays, network adapters, and legacy kernel I/O drivers.
+4. **Fixes & Rollback**: Context-aware badges (`Recommended`, `Already Clean`, `Already Applied`, `Optional`) based on your latest scan, a pre-change confirmation modal showing exact changes, and a 1-click **Restore** table for saved snapshots.
+5. **Dumps & Raw Logs**: Searchable crash dumps, call stacks, and game/Steam log excerpts.
+6. **Scan History**: Instant reload of previous scans saved in `%LOCALAPPDATA%\DriverCheck\Reports\`.
 
 ---
 
 ## Sharing Results for Troubleshooting
 
-To share your diagnostic results:
+To share your diagnostic results safely on Discord or Reddit:
 
-1. **Clipboard Summary**: Scroll to the bottom of the HTML report and click the **"Copy Summary for Discord / Reddit / Technical Support"** box.
-2. **Support ZIP**: Select Option **`[3]`** in `Run-Diagnostics.bat` (or run `-ExportZip`). This creates `DriverCheck_SupportBundle_<timestamp>.zip` containing the HTML report and sanitized log excerpts.
+1. **Copy Summary**: Click **Copy Summary** in the top bar of `DriverCheck.exe` (or use the copy box at the bottom of the standalone HTML report).
+2. **Instant Support ZIP**: Click **Support ZIP** in `DriverCheck.exe` (or Option **`[3]`** in `Run-Diagnostics.bat` / `-ExportZip`). This builds `DriverCheck_SupportBundle.zip` containing the HTML report, `CrashForensics.txt`, `CrashReport.json`, `DiscordSummary.txt`, and redacted debugger logs.
 
 ### Privacy & Redaction
-* **100% Local**: No data is sent over the network.
+* **100% Local**: No diagnostic data is sent over the network.
 * **Automatic Redaction**: Reports, JSON exports, and support bundles redact:
   * Windows usernames and user profile paths (`C:\Users\<username>` → `%USERPROFILE%`)
+  * `User: DOMAIN\Username` strings
   * Wi-Fi network SSIDs (`[Redacted Wi-Fi Network]`)
   * Steam Account IDs (`[U:1:REDACTED]`)
   * Possessive names on Bluetooth audio devices
@@ -122,25 +121,25 @@ To share your diagnostic results:
 
 ## Standalone Scripts (`scripts/`)
 
-Each script in `scripts/` can also be run individually:
+Each script in `scripts/` can also be run individually from PowerShell:
 
 | Script | Area | Description |
 | :--- | :--- | :--- |
-| **`Inspect-CrashDumps.ps1`** | Crash Dumps | Binary inspector for BSOD, LiveKernelReports, WER, Steam, Unreal, and Unity minidumps. |
-| **`Inspect-GameLogs.ps1`** | Logs | Scans Unreal, Unity, idTech, Source 2, and Godot logs for errors and assertions. |
+| **`Inspect-CrashDumps.ps1`** | Crash Dumps | Inspector for BSOD (`PAGEDU64`), LiveKernelReports, WER, Steam, Unreal, and Unity minidumps. |
+| **`Inspect-GameLogs.ps1`** | Logs | Scans Unreal, Unity, idTech, Source 2, Godot, Pearl Abyss, REDengine, Creation Engine, and RE Engine logs. |
 | **`Inspect-SteamLogs.ps1`** | Logs | Analyzes Steam IPC pipes, browser cache errors, and connection drops. |
 | **`Get-PnpDeviceDiagnostics.ps1`** | Hardware | Checks devices for missing drivers (Code 28) and errors (Code 43). |
 | **`Get-MotherboardAndChipsetDiagnostics.ps1`** | Hardware | Checks motherboard model, BIOS version/date, and chipset drivers (AMD/Intel). |
-| **`Get-GPUDriverDiagnostics.ps1`** | GPU | Checks GPU driver status/version and Windows Update driver overwrite settings. |
+| **`Get-GPUDriverDiagnostics.ps1`** | GPU | Checks GPU driver status/version, PCIe link, Vulkan layers, and Windows Update overwrite settings. |
 | **`Get-DisplayDiagnostics.ps1`** | Display | Checks connected monitors, EDID timings, and DisplayPort bandwidth limits. |
-| **`Get-PowerAndSleepDiagnostics.ps1`** | Power | Checks Windows Fast Startup, unexpected shutdowns (6008), and sleep/wake history. |
+| **`Get-PowerAndSleepDiagnostics.ps1`** | Power | Checks Windows Fast Startup, PCIe ASPM, crash dump readiness, and sleep/wake history. |
 | **`Get-BluetoothDiagnostics.ps1`** | Peripherals | Checks Bluetooth radios, controllers, and connection resets. |
-| **`Get-NetworkDiagnostics.ps1`** | Network | Checks network adapter speed, duplex settings, PCI resets, and link drops. |
+| **`Get-NetworkDiagnostics.ps1`** | Network | Checks network adapter speed, duplex settings, PCI resets, UDP port range, and link drops. |
 | **`Get-WindowsUpdateHistory.ps1`** | System | Lists recently installed Windows Quality Updates and driver updates. |
 | **`Clean-ShaderCache.ps1`** | Fix / Cleanup | Clears DirectX, AMD (`DxCache`/`DxcCache`/`VkCache`), and NVIDIA shader caches. |
-| **`Clean-GameConfig.ps1`** | Fix / Cleanup | Clears stuck game crash locks and shader caches (creates `.bak` backups first). |
+| **`Clean-GameConfig.ps1`** | Fix / Cleanup | Clears stuck game crash locks and stale configs (creates `.bak` backups first). |
 | **`Clean-SteamCache.ps1`** | Fix / Cleanup | Clears the Steam browser cache (`%LOCALAPPDATA%\Steam\htmlcache`). |
-| **`Repair-EthernetSettings.ps1`** | Fix / Cleanup | Disables Packet Priority & VLAN on Intel/Realtek adapters while keeping link speed, and expands UDP ports. |
+| **`Repair-EthernetSettings.ps1`** | Fix / Cleanup | Disables Packet Priority & VLAN and NetAdapterCx idle power-down on Intel/Realtek adapters, and expands UDP ports. |
 | **`Repair-PciePowerSettings.ps1`** | Fix / Cleanup | Turns off PCIe Link State Power Management (ASPM) on the active power plan. |
 | **`Repair-GpuSleepSettings.ps1`** | Fix / Cleanup | Sets GPU watchdog timeout (`TdrDelay = 8s`) for 4K / HDMI 2.1 display wake stability. |
 | **`Disable-RogueKernelDrivers.ps1`** | Fix / Cleanup | Disables conflicting legacy kernel I/O drivers (`inpoutx64`, `winring0`, etc.). |
@@ -149,9 +148,9 @@ Each script in `scripts/` can also be run individually:
 
 ## Safety & Backups
 
-All diagnostic scans are **read-only**. When you choose to run a fix, the following safeguards apply:
+All diagnostic scans are **read-only**. When you choose to apply a fix, the following safeguards apply:
 
-* **Automatic Backups**: Registry, power plan, network adapter, and service state changes are backed up to `%LOCALAPPDATA%\DriverCheck\Backups` before changes are applied (and can be restored with `Restore-DcRemediationState`). Game configuration cleanup (`Clean-GameConfig.ps1`) creates `.bak` file copies in the same folder.
+* **Automatic Backups**: Registry, power plan, network adapter, and service state changes are backed up to `%LOCALAPPDATA%\DriverCheck\Backups` before changes are applied (and can be restored in the app's **Fixes & Rollback** tab or via `Restore-DcRemediationState`). Game configuration cleanup (`Clean-GameConfig.ps1`) creates `.bak` file copies in the same folder.
 * **Preserved Link Speed & Power Efficiency**: `Repair-EthernetSettings.ps1` preserves your active negotiated Ethernet link speed by default, and `Repair-GpuSleepSettings.ps1` extends `TdrDelay` to 8 seconds without disabling GPU sleep states.
 * **Non-Destructive Driver Disabling**: `Disable-RogueKernelDrivers.ps1` sets legacy driver services to `disabled` via Service Control Manager (`sc.exe`) without deleting files.
 
@@ -159,6 +158,24 @@ All diagnostic scans are **read-only**. When you choose to run a fix, the follow
 
 ## System Requirements
 
-* **Operating System:** Windows 10 or Windows 11 (64-bit or 32-bit).
+* **Operating System:** Windows 10 or Windows 11 (64-bit).
+* **Desktop App:** Microsoft Edge WebView2 Runtime (built into Windows 11 and modern Windows 10). Self-contained releases bundle the .NET 8 runtime so no separate .NET install is required.
 * **PowerShell:** Windows PowerShell 5.1 (included with Windows) or PowerShell 7+.
-* **Permissions:** Standard user permissions are sufficient for all scans, reports, and cache cleanup. Administrator permissions are only needed when applying system-level fixes (such as network adapter settings, UDP port range expansion, or Windows Update driver policies).
+* **Permissions:** Standard user permissions are sufficient for Quick Scans, game logs, and cache cleanup. In the desktop app, **Full Scan (Admin)** and system fixes automatically prompt for UAC only when needed while keeping your user Steam/game profile paths intact.
+
+---
+
+## Building & Testing From Source
+
+Requires the **.NET 8 SDK** (and optionally **Inno Setup 6** for `DriverCheck-Setup-v<ver>.exe`):
+
+```powershell
+# Run .NET xUnit tests
+dotnet test app\DriverCheck.sln -c Release
+
+# Run PowerShell Pester tests
+Invoke-Pester -Script .\tests\AppIntegration.Tests.ps1, .\tests\PlatformDiagnostics.Tests.ps1, .\tests\ResolvedTimeoutAnalysis.Tests.ps1
+
+# Build release portable ZIP (and Inno Setup installer if ISCC.exe is installed)
+.\build-release.ps1 -Version 5.0.0
+```

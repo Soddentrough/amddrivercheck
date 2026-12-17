@@ -22,7 +22,8 @@ Write-Host "  DISPLAY, EDID & MONITOR TIMING DIAGNOSTICS" -ForegroundColor Magen
 Write-Host "========================================================================" -ForegroundColor Magenta
 Write-Host ""
 
-$diag = Get-DcDisplayDiagnostics
+$gpuHealthForDisp = Get-DcGpuDriverHealth
+$diag = Get-DcDisplayDiagnostics -Gpus @($gpuHealthForDisp.Gpus)
 
 if ($diag.Displays.Count -gt 0) {
     Write-Host "Connected Display Inventory ($($diag.Displays.Count) display(s) detected):" -ForegroundColor Cyan
@@ -34,6 +35,10 @@ if ($diag.Displays.Count -gt 0) {
         Write-Host "    +- Connection:     $($d.Connection)" -ForegroundColor DarkGray
         Write-Host "    +- Monitor ID:     $($d.MonitorId)" -ForegroundColor DarkGray
         Write-Host "    +- Active Mode:    $($d.ActiveResolution) @ $($d.ActiveRefreshRate) Hz" -ForegroundColor White
+        if ($d.PSObject.Properties['AdapterName'] -and $d.AdapterName) {
+            $igpuLabel = if ($d.PSObject.Properties['AdapterIsIntegrated'] -and $d.AdapterIsIntegrated) { " [Integrated GPU]" } else { "" }
+            Write-Host "    +- Connected GPU:  $($d.AdapterName)$igpuLabel" -ForegroundColor $(if ($d.PSObject.Properties['AdapterIsIntegrated'] -and $d.AdapterIsIntegrated -and $diag.HasMixedGpuDisplayRouting) { [ConsoleColor]::Yellow } else { [ConsoleColor]::DarkGray })
+        }
 
         if ($d.Timings.Count -gt 0) {
             Write-Host "    +- EDID Detailed Timings:" -ForegroundColor DarkGray
@@ -48,6 +53,15 @@ if ($diag.Displays.Count -gt 0) {
         if ($d.HasTimingRisk) {
             Write-Host "    [!] TIMING HAZARD: High Pixel Clock / Scaler Saturation Detected!" -ForegroundColor Red
         }
+        Write-Host ""
+    }
+
+    if ($diag.PSObject.Properties['HasMixedGpuDisplayRouting'] -and $diag.HasMixedGpuDisplayRouting -and $diag.MixedGpuRoutingDetails) {
+        Write-Host "  [!] DISPLAY ROUTING WARNING: $($diag.MixedGpuRoutingDetails)" -ForegroundColor Yellow
+        Write-Host ""
+    }
+    if ($diag.PSObject.Properties['HasRefreshRateMismatch'] -and $diag.HasRefreshRateMismatch -and $diag.RefreshRateMismatchDetails) {
+        Write-Host "  [i] MULTI-MONITOR REFRESH RATE: $($diag.RefreshRateMismatchDetails)" -ForegroundColor Yellow
         Write-Host ""
     }
 

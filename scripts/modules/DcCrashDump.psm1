@@ -32,18 +32,32 @@ function Get-DcDumpDirectories {
         }
     } catch {}
 
+    $effUserProfile = if ($env:DRIVERCHECK_TARGET_USERPROFILE -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_USERPROFILE -ErrorAction SilentlyContinue)) { $env:DRIVERCHECK_TARGET_USERPROFILE } else { $env:USERPROFILE }
+    $effLocalAppData = if ($env:DRIVERCHECK_TARGET_LOCALAPPDATA -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_LOCALAPPDATA -ErrorAction SilentlyContinue)) {
+        $env:DRIVERCHECK_TARGET_LOCALAPPDATA
+    } elseif ($env:DRIVERCHECK_TARGET_USERPROFILE) {
+        Join-Path $effUserProfile "AppData\Local"
+    } else {
+        $env:LOCALAPPDATA
+    }
+
     # 2. Windows User-Mode WER Crash Dumps
-    $werDumps = Join-Path $env:LOCALAPPDATA "CrashDumps"
+    $werDumps = Join-Path $effLocalAppData "CrashDumps"
     if (Test-Path $werDumps -ErrorAction SilentlyContinue) { $dirs.Add($werDumps) }
 
     # 3. Steam Minidumps (Dynamic SteamPath lookup with fallback)
     $steamPath = $null
-    $regVal = Get-ItemProperty -Path "HKCU:\Software\Valve\Steam" -Name "SteamPath" -ErrorAction SilentlyContinue
-    if ($regVal -and $regVal.SteamPath) {
-        $steamPath = $regVal.SteamPath.Replace('/', '\')
-    } else {
-        $regVal32 = Get-ItemProperty -Path "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam" -Name "InstallPath" -ErrorAction SilentlyContinue
-        if ($regVal32 -and $regVal32.InstallPath) { $steamPath = $regVal32.InstallPath }
+    if ($env:DRIVERCHECK_TARGET_STEAMPATH -and (Test-Path -LiteralPath $env:DRIVERCHECK_TARGET_STEAMPATH -ErrorAction SilentlyContinue)) {
+        $steamPath = $env:DRIVERCHECK_TARGET_STEAMPATH
+    }
+    if (-not $steamPath) {
+        $regVal = Get-ItemProperty -Path "HKCU:\Software\Valve\Steam" -Name "SteamPath" -ErrorAction SilentlyContinue
+        if ($regVal -and $regVal.SteamPath) {
+            $steamPath = $regVal.SteamPath.Replace('/', '\')
+        } else {
+            $regVal32 = Get-ItemProperty -Path "HKLM:\SOFTWARE\WOW6432Node\Valve\Steam" -Name "InstallPath" -ErrorAction SilentlyContinue
+            if ($regVal32 -and $regVal32.InstallPath) { $steamPath = $regVal32.InstallPath }
+        }
     }
     if (-not $steamPath -and (Test-Path "C:\Program Files (x86)\Steam")) {
         $steamPath = "C:\Program Files (x86)\Steam"
@@ -54,15 +68,15 @@ function Get-DcDumpDirectories {
     }
 
     # 4. Unreal Engine Crash Dumps (Auto-discover in %LOCALAPPDATA%\*\Saved\Crashes)
-    if (Test-Path $env:LOCALAPPDATA) {
-        $ueDirs = Get-ChildItem "$env:LOCALAPPDATA" -Directory -ErrorAction SilentlyContinue |
+    if ($effLocalAppData -and (Test-Path $effLocalAppData)) {
+        $ueDirs = Get-ChildItem "$effLocalAppData" -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "Saved\Crashes" } |
             Where-Object { Test-Path $_ -ErrorAction SilentlyContinue }
         foreach ($d in $ueDirs) { $dirs.Add($d) }
     }
 
     # 5. Unity Crash Dumps (%LOCALAPPDATA%\Temp\*\Crashes)
-    $tempDir = Join-Path $env:LOCALAPPDATA "Temp"
+    $tempDir = Join-Path $effLocalAppData "Temp"
     if (Test-Path $tempDir) {
         $unityDirs = Get-ChildItem $tempDir -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName "Crashes" } |
@@ -72,15 +86,15 @@ function Get-DcDumpDirectories {
 
     # 6. Specific Popular Game AppData Dump Directories
     $knownGameDirs = @(
-        "$env:LOCALAPPDATA\Pearl Abyss\DumpCache",
-        "$env:LOCALAPPDATA\BeamNG.drive",
-        "$env:LOCALAPPDATA\Maine\Saved\Crashes",
-        "$env:LOCALAPPDATA\CD Projekt Red\Cyberpunk 2077\Crashes",
-        "$env:LOCALAPPDATA\Cyberpunk 2077\Crashes",
-        (Join-Path $env:USERPROFILE "Documents\My Games\Starfield\CrashDumps"),
-        "$env:LOCALAPPDATA\Starfield",
-        "$env:LOCALAPPDATA\CAPCOM",
-        (Join-Path $env:USERPROFILE "Documents\Battlefield 2042\CrashDumps")
+        "$effLocalAppData\Pearl Abyss\DumpCache",
+        "$effLocalAppData\BeamNG.drive",
+        "$effLocalAppData\Maine\Saved\Crashes",
+        "$effLocalAppData\CD Projekt Red\Cyberpunk 2077\Crashes",
+        "$effLocalAppData\Cyberpunk 2077\Crashes",
+        (Join-Path $effUserProfile "Documents\My Games\Starfield\CrashDumps"),
+        "$effLocalAppData\Starfield",
+        "$effLocalAppData\CAPCOM",
+        (Join-Path $effUserProfile "Documents\Battlefield 2042\CrashDumps")
     )
     foreach ($kd in $knownGameDirs) {
         if (Test-Path $kd -ErrorAction SilentlyContinue) { $dirs.Add($kd) }
@@ -380,6 +394,115 @@ function Resolve-DcHardwareIdName {
     return $null
 }
 
+function Read-DcPagedu64Header {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $false)]
+        [byte[]]$Bytes
+    )
+
+    $buf = $null
+    if ($Bytes) {
+        $buf = $Bytes
+    } elseif ($Path -and (Test-Path -LiteralPath $Path -ErrorAction SilentlyContinue)) {
+        try {
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                if ($fs.Length -lt 4096) { return $null }
+                $buf = New-Object byte[] 4096
+                $read = 0
+                while ($read -lt 4096) {
+                    $n = $fs.Read($buf, $read, 4096 - $read)
+                    if ($n -le 0) { break }
+                    $read += $n
+                }
+                if ($read -lt 4096) { return $null }
+            } finally {
+                $fs.Dispose()
+            }
+        } catch {
+            return $null
+        }
+    }
+
+    if (-not $buf -or $buf.Length -lt 4096) { return $null }
+
+    $sig = [System.BitConverter]::ToUInt32($buf, 0)
+    $validDump = [System.BitConverter]::ToUInt32($buf, 4)
+    # 'PAGE' = 0x45474150, 'DU64' = 0x34365544
+    if ($sig -ne 0x45474150 -or $validDump -ne 0x34365544) {
+        return $null
+    }
+
+    $minorVersion = [System.BitConverter]::ToUInt32($buf, 0x000C)
+    $machineType = [System.BitConverter]::ToUInt32($buf, 0x0030)
+    $numProcessors = [System.BitConverter]::ToUInt32($buf, 0x0034)
+    $bugCheckCode = [System.BitConverter]::ToUInt32($buf, 0x0038)
+    $p1 = [System.BitConverter]::ToUInt64($buf, 0x0040)
+    $p2 = [System.BitConverter]::ToUInt64($buf, 0x0048)
+    $p3 = [System.BitConverter]::ToUInt64($buf, 0x0050)
+    $p4 = [System.BitConverter]::ToUInt64($buf, 0x0058)
+    $dumpType = [System.BitConverter]::ToUInt32($buf, 0x0F88)
+    $sysTimeRaw = [System.BitConverter]::ToInt64($buf, 0x0FA8)
+    $uptimeRaw = [System.BitConverter]::ToInt64($buf, 0x0FB8)
+
+    $arch = switch ($machineType) {
+        0x8664 { "64-bit (x64)" }
+        0xAA64 { "64-bit (ARM64)" }
+        0x014C { "32-bit (x86)" }
+        default { "Arch 0x{0:X}" -f $machineType }
+    }
+
+    $dumpTypeName = switch ($dumpType) {
+        1 { "Full Memory Dump" }
+        2 { "Kernel Summary Dump" }
+        4 { "Small Memory Dump (Minidump)" }
+        5 { "Bitmap Dump" }
+        6 { "Active Memory Dump" }
+        default { "Kernel Dump ($dumpType)" }
+    }
+
+    $crashTime = $null
+    if ($sysTimeRaw -gt 0) {
+        try {
+            $maxFt = [datetime]::MaxValue.ToFileTimeUtc()
+            if ($sysTimeRaw -le $maxFt) {
+                $crashTime = [datetime]::FromFileTime($sysTimeRaw)
+            }
+        } catch {}
+    }
+
+    $uptimeStr = $null
+    if ($uptimeRaw -gt 0) {
+        try {
+            $ts = [timespan]::FromTicks($uptimeRaw)
+            $uptimeStr = "{0} days {1}:{2:D2}:{3:D2}.{4:D3}" -f [int]$ts.TotalDays, $ts.Hours, $ts.Minutes, $ts.Seconds, $ts.Milliseconds
+        } catch {}
+    }
+
+    return [PSCustomObject]@{
+        Signature        = "PAGEDU64"
+        OsBuild          = $minorVersion
+        Architecture     = $arch
+        ProcessorCount   = $numProcessors
+        BugCheckCode     = ("0x{0:X8}" -f $bugCheckCode)
+        BugcheckArgs     = @(
+            ("0x{0:X}" -f $p1),
+            ("0x{0:X}" -f $p2),
+            ("0x{0:X}" -f $p3),
+            ("0x{0:X}" -f $p4)
+        )
+        DumpType         = $dumpType
+        DumpTypeName     = $dumpTypeName
+        CrashTime        = $crashTime
+        Uptime           = $uptimeStr
+        HeaderParsed     = $true
+    }
+}
+
 function Find-DcCdbPath {
     if ($script:CachedCdbPath -and (Test-Path -LiteralPath $script:CachedCdbPath)) {
         return $script:CachedCdbPath
@@ -477,7 +600,14 @@ function Invoke-DcDumpStackTrace {
         }
 
         # Symbols: local cache plus Microsoft symbol server. Set DRIVERCHECK_OFFLINE_SYMBOLS=1 to use the local cache only.
-        $localSym = Join-Path $PSScriptRoot "..\..\symcache"
+        $dcAppData = if ($env:DRIVERCHECK_APPDATA_DIR) {
+            $env:DRIVERCHECK_APPDATA_DIR
+        } elseif (Get-Command Get-DcAppDataRoot -ErrorAction SilentlyContinue) {
+            Get-DcAppDataRoot -Create
+        } else {
+            Join-Path $env:LOCALAPPDATA "DriverCheck"
+        }
+        $localSym = Join-Path $dcAppData "SymCache"
         if (-not (Test-Path $localSym)) { New-Item -ItemType Directory -Path $localSym -Force -ErrorAction SilentlyContinue | Out-Null }
         $symPath = if ($env:DRIVERCHECK_OFFLINE_SYMBOLS -eq '1') { "cache*$localSym" } else { "srv*$localSym*https://msdl.microsoft.com/download/symbols" }
         $symArg = "-y `"$symPath`""
@@ -512,7 +642,16 @@ function Invoke-DcDumpStackTrace {
         # Persist raw debugger output when produced by live CDB so it can be shared / reviewed.
         if ([string]::IsNullOrEmpty($PreReadOutput)) {
             try {
-                if (-not $RawOutputDir) { $RawOutputDir = Join-Path $PSScriptRoot "..\..\dump-analysis" }
+                if (-not $RawOutputDir) {
+                    $dcAppDataOut = if ($env:DRIVERCHECK_APPDATA_DIR) {
+                        $env:DRIVERCHECK_APPDATA_DIR
+                    } elseif (Get-Command Get-DcAppDataRoot -ErrorAction SilentlyContinue) {
+                        Get-DcAppDataRoot -Create
+                    } else {
+                        Join-Path $env:LOCALAPPDATA "DriverCheck"
+                    }
+                    $RawOutputDir = Join-Path $dcAppDataOut "DumpAnalysis"
+                }
                 if (-not (Test-Path $RawOutputDir)) { New-Item -ItemType Directory -Path $RawOutputDir -Force | Out-Null }
                 $rawPath = Join-Path $RawOutputDir ("{0}.cdb.txt" -f [System.IO.Path]::GetFileName($DumpPath))
                 Set-Content -LiteralPath $rawPath -Value $out -Encoding UTF8
@@ -858,9 +997,30 @@ function Read-DcMinidump {
         $sig = $br.ReadUInt32() # 'MDMP' = 0x504D444D
         if ($sig -ne 0x504D444D) {
             # Check for Windows Kernel Dump signature ('PAGE' = 0x45474150 / PAGEDU64) or generic kernel dump
-            if (-not $SkipCdb -and ($sig -eq 0x45474150 -or $fileInfo.Name -match '(?i)\.dmp$' -or -not [string]::IsNullOrEmpty($PreReadCdbOutput))) {
+            if ($sig -eq 0x45474150) {
                 $result.IsKernelDump = $true
                 $result.Architecture = "64-bit (x64)"
+                $hdr = Read-DcPagedu64Header -Path $Path
+                if ($hdr) {
+                    $result.Architecture = $hdr.Architecture
+                    $result.ExceptionCode = $hdr.BugCheckCode
+                    $result.BugcheckArgs = @($hdr.BugcheckArgs)
+                    $result.CrashTime = $hdr.CrashTime
+                    $result.Uptime = $hdr.Uptime
+                    $result.IsGraphicsCrash = [bool]($hdr.BugCheckCode -match '(?i)^0x0*(119|116|141|117|193|1b8|1a8|a1000001|a2000002)$')
+                    if (Get-Command Get-DcBugCheckMeaning -ErrorAction SilentlyContinue) {
+                        $result.ExceptionMeaning = Get-DcBugCheckMeaning $hdr.BugCheckCode
+                    } else {
+                        $result.ExceptionMeaning = Get-DcExceptionMeaning $hdr.BugCheckCode
+                    }
+                    $result | Add-Member -NotePropertyName HeaderParsed -NotePropertyValue $true -Force
+                    $result | Add-Member -NotePropertyName DumpTypeName -NotePropertyValue $hdr.DumpTypeName -Force
+                    $result | Add-Member -NotePropertyName OsBuild -NotePropertyValue $hdr.OsBuild -Force
+                }
+            }
+            if (-not $SkipCdb -and ($sig -eq 0x45474150 -or $fileInfo.Name -match '(?i)\.dmp$' -or -not [string]::IsNullOrEmpty($PreReadCdbOutput))) {
+                $result.IsKernelDump = $true
+                if ($result.Architecture -eq "Unknown") { $result.Architecture = "64-bit (x64)" }
                 try {
                     $stackInfo = Invoke-DcDumpStackTrace -DumpPath $Path -PreReadOutput $PreReadCdbOutput
                     Update-DcMinidumpFromCdb -DumpResult $result -StackInfo $stackInfo
@@ -1274,4 +1434,4 @@ function Read-DcMinidump {
     return $result
 }
 
-Export-ModuleMember -Function Get-DcDumpDirectories, Get-DcCrashDumps, Get-DcLatestDumpFile, Read-DcMinidump, Get-DcExceptionMeaning, Find-DcCdbPath, Invoke-DcDumpStackTrace, Resolve-DcHardwareIdName
+Export-ModuleMember -Function Get-DcDumpDirectories, Get-DcCrashDumps, Get-DcLatestDumpFile, Read-DcMinidump, Read-DcPagedu64Header, Get-DcExceptionMeaning, Find-DcCdbPath, Invoke-DcDumpStackTrace, Resolve-DcHardwareIdName

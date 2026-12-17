@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Plug and Play (PnP) Hardware Health & Missing Driver Diagnostics
 .DESCRIPTION
@@ -24,10 +24,10 @@ Write-Host "  PLUG AND PLAY (PnP) HARDWARE HEALTH AUDIT" -ForegroundColor Magent
 Write-Host "========================================================================" -ForegroundColor Magenta
 Write-Host ""
 
-$badDevices = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-    Where-Object { $_.Status -ne "OK" }
+$badDevices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.Status -ne "OK" })
 
-if ($badDevices) {
+if ($badDevices.Count -gt 0) {
     Write-Host "[!] Found $($badDevices.Count) active device(s) with errors or missing drivers:" -ForegroundColor Red
     Write-Host ""
     foreach ($bd in $badDevices) {
@@ -61,9 +61,13 @@ if ($badDevices) {
 Write-Host ""
 Write-Host "------------------------------------------------------------------------" -ForegroundColor DarkGray
 Write-Host "Motherboard & Chipset Environment:" -ForegroundColor Cyan
-$mb = Get-DcMotherboardAndChipsetHealth
+$gpuForMb = Get-DcGpuDriverHealth
+$mb = Get-DcMotherboardAndChipsetHealth -Gpus @($gpuForMb.Gpus)
 Write-Host "  Motherboard : $($mb.MotherboardManufacturer) $($mb.MotherboardProduct)" -ForegroundColor White
 Write-Host "  BIOS        : $($mb.BiosVersion) ($($mb.BiosReleaseDate))" -ForegroundColor White
+if ($mb.PSObject.Properties['IsBiosPlatformAdvisory'] -and $mb.IsBiosPlatformAdvisory -and $mb.BiosAdvisoryReason) {
+    Write-Host "  [i] BIOS Advisory: $($mb.BiosAdvisoryReason)" -ForegroundColor Yellow
+}
 Write-Host "  Chipset     : $($mb.Summary)" -ForegroundColor $(if ($mb.IsHealthy) { [ConsoleColor]::Green } else { [ConsoleColor]::Yellow })
 if ($mb.MissingControllers.Count -gt 0) {
     Write-Host "  [!] Missing Controllers: $($mb.MissingControllers -join ', ')" -ForegroundColor Red
