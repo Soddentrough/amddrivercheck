@@ -1239,7 +1239,7 @@ Describe "Non-Admin Lock-Safe Shared Log Reading & Steam Game Process History" {
 }
 
 Describe "Minidump Unloaded Modules, Third-Party Overlay Detection & Fast Synthetic Dump Skip" {
-    It "Resolves <Unloaded_NahimicOSD.dll> via Type 14 stream, detects overlay fault, and skips CDB fast on tiny synthetic MDMP" {
+    It "Resolves Unloaded_NahimicOSD.dll via Type 14 stream, detects overlay fault, and skips CDB fast on tiny synthetic MDMP" {
         $tempDump = Join-Path ([System.IO.Path]::GetTempPath()) ("test_unloaded_" + [guid]::NewGuid().ToString("N") + ".dmp")
         try {
             $ms = New-Object System.IO.MemoryStream
@@ -1390,7 +1390,7 @@ Describe "Non-Admin WER ReportArchive Parsing (Named AppCrash + ACL-Blocked Kern
 }
 
 Describe "Timeout & Crash Cause Separation (Resolve-DcIncidentAttribution) & Safe HTML Rendering" {
-    It "Classifies overlay TDRs as APP_OR_OVERLAY, excludes DDU recommendation, and HTML-encodes <Unloaded_*.dll>" {
+    It "Classifies overlay TDRs as APP_OR_OVERLAY, excludes DDU recommendation, and HTML-encodes Unloaded_*.dll tags" {
         $now = Get-Date
         $dumpObj = [PSCustomObject]@{
             FileName         = "game.exe.1001.dmp"
