@@ -99,7 +99,7 @@ public sealed class UserContextInfo
 public sealed class EnvironmentStatus
 {
     [JsonPropertyName("appVersion")]
-    public string AppVersion { get; set; } = "5.0.0";
+    public string AppVersion { get; set; } = "5.0.1";
 
     [JsonPropertyName("isElevated")]
     public bool IsElevated { get; set; }

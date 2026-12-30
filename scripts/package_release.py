@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-package_release.py - Cross-Platform Release Packaging for DriverCheck
+package_release.py - Cross-Platform Scripts-Only Release Packaging for DriverCheck
 
-Packages runtime scripts, modules, launchers, and documentation into a clean,
-distributable ZIP archive with SHA256 checksum calculation.
+Packages PowerShell runtime scripts, modules, CLI launcher, and documentation into a
+clean, distributable scripts-only ZIP archive with SHA256 checksum calculation.
+Note: Does not build or bundle DriverCheck.exe or the Windows installer; use
+build-release.ps1 on Windows for the full desktop app + installer release.
 """
 
 import argparse
@@ -24,7 +26,7 @@ def calculate_sha256(filepath: Path) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Package DriverCheck Release")
-    parser.add_argument("--version", default="5.0.0", help="Release version tag (e.g. 5.0.0)")
+    parser.add_argument("--version", default="5.0.1", help="Release version tag (e.g. 5.0.1)")
     args = parser.parse_args()
 
     version = args.version.lstrip("v")

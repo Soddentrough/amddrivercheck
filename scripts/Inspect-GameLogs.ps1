@@ -2,7 +2,7 @@
 .SYNOPSIS
     Game Engine Log Inspector
 .DESCRIPTION
-    Scans and analyzes crash logs across Unreal Engine, Unity, idTech, Source 2, and Godot.
+    Scans and analyzes crash logs across Unreal Engine, Unity, idTech, Godot, Pearl Abyss (BlackSpace), REDengine, Creation Engine, and RE Engine.
 .PARAMETER Hours
     Hours back to scan for engine logs (default: 48).
 .PARAMETER TailLines

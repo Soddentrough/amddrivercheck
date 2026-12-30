@@ -1710,7 +1710,7 @@ function Export-DcHtmlReport {
     $parts.Add("            <div style='display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;'><strong>Share Summary for Discord / Reddit / Tech Support</strong><button type='button' class='btn btn-primary' onclick='copyDiscordSummary()'>Copy to Clipboard</button></div>")
     $parts.Add("            <textarea id='discordSummaryBox' readonly onclick='this.select()'>" + (& $enc $discordText) + "</textarea>")
     $parts.Add("        </div>")
-    $parts.Add("        <footer>DriverCheck Diagnostic Suite v5.0.0 &middot; Evidence-Based Crash &amp; Driver Analysis</footer>")
+    $parts.Add("        <footer>DriverCheck Diagnostic Suite v5.0.1 &middot; Evidence-Based Crash &amp; Driver Analysis</footer>")
     $parts.Add("    </div>")
     $parts.Add("    <div class='toast' id='toast'></div>")
 

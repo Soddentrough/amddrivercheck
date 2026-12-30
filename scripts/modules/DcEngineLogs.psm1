@@ -2,7 +2,7 @@
 .SYNOPSIS
     DriverCheck - Game Engine & Platform Log Inspector Module
 .DESCRIPTION
-    Analyzes game engine logs (Unreal, Unity, idTech, Source 2, Godot) and Steam
+    Analyzes game engine logs (Unreal, Unity, idTech, Godot, Pearl Abyss, REDengine, Creation Engine, RE Engine) and Steam
     telemetry logs, suppressing clean exit patterns and capturing real crash markers.
 #>
 

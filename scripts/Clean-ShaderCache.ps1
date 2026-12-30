@@ -2,7 +2,7 @@
 .SYNOPSIS
     DirectX & GPU Shader Cache Cleaner
 .DESCRIPTION
-    Safely purges DirectX (D3DSCache), AMD (DxCache/GLCache/OclCache), and NVIDIA shader caches.
+    Safely purges DirectX (D3DSCache), AMD (DxCache/DxcCache/VkCache/GLCache/OclCache), and NVIDIA shader caches.
     Forces games to recompile shaders cleanly from scratch, resolving shader compilation hangs,
     corrupted shader caches, and shader compile crash loops.
 .PARAMETER Target

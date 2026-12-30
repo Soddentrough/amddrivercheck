@@ -6,12 +6,17 @@
     WinRing0x64.sys, ene.sys, AsrOmgDrv.sys, gdrv.sys) commonly left behind by RGB and hardware
     monitoring software. Safely disables their autostart services to eliminate INVALID_KERNEL_HANDLE
     (0x93) BSODs, anti-cheat collisions, and game freezes where audio continues playing.
+.PARAMETER AuditOnly
+    Audit and report detected legacy kernel I/O drivers without modifying service startup settings.
 .PARAMETER Force
     Automatically disable all detected rogue kernel drivers without interactive confirmation.
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
+    [Parameter(Mandatory = $false)]
+    [switch]$AuditOnly,
+
     [Parameter(Mandatory = $false)]
     [switch]$Force
 )
@@ -67,6 +72,11 @@ if ($activeDrivers.Count -eq 0) {
 Write-Host "`n[!] $($activeDrivers.Count) driver(s) are actively configured to load on boot." -ForegroundColor Red
 Write-Host "These drivers frequently conflict with modern anti-cheat systems and cause 0x93 BSODs or game freezes." -ForegroundColor Yellow
 
+if ($AuditOnly) {
+    Write-Host "`n[AUDIT ONLY] No services were modified. Re-run without -AuditOnly (as Administrator) to disable them." -ForegroundColor Cyan
+    return
+}
+
 if (-not (Test-DcIsAdmin) -and -not $WhatIfPreference) {
     Write-Host "`n[ERROR] Administrator elevation is required to disable kernel driver services." -ForegroundColor Red
     Write-Host "Please re-run this tool in an elevated terminal (Run as Administrator) or run:" -ForegroundColor Yellow
@@ -77,7 +87,11 @@ if (-not (Test-DcIsAdmin) -and -not $WhatIfPreference) {
 }
 
 $spArgs = @{ WhatIf = [bool]$WhatIfPreference }
-if ($PSBoundParameters.ContainsKey('Confirm')) { $spArgs['Confirm'] = [bool]$PSBoundParameters['Confirm'] }
+if ($Force) {
+    $spArgs['Confirm'] = $false
+} elseif ($PSBoundParameters.ContainsKey('Confirm')) {
+    $spArgs['Confirm'] = [bool]$PSBoundParameters['Confirm']
+}
 
 Write-Host ""
 foreach ($ad in $activeDrivers) {

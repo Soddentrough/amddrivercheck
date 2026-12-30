@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "5.0.0"
+  #define MyAppVersion "5.0.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\drivercheck-v" + MyAppVersion

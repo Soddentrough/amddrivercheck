@@ -41,24 +41,40 @@
     (Admin) Disable autostart services for detected rogue kernel I/O drivers (inpoutx64.sys, WinRing0, ENE).
 .PARAMETER FixDrivers
     Inspect Windows Driver Store for GPU driver downgrades and lock Windows Update driver policies.
+.PARAMETER RepairGpuSleep
+    (Admin) Extend GPU watchdog timeout (TdrDelay / TdrDdiDelay = 8s) for 4K / HDMI 2.1 display wake stability.
+.PARAMETER DisableUlps
+    When used with -RepairGpuSleep, also disable AMD Ultra-Low Power State (ULPS) as a temporary wake-hang workaround.
 .PARAMETER RepairNetwork
-    (Admin) Apply stability settings to Ethernet adapters (Speed/Duplex lock, VLAN disable).
+    (Admin) Apply stability settings to Ethernet adapters (idle power-down fixes, VLAN disable, Speed/Duplex preservation).
 .PARAMETER Speed
-    Target speed when using -RepairNetwork: "2.5G" (default), "1.0G", or "Auto".
+    Target speed when using -RepairNetwork: "Current" (default), "2.5G", "1.0G", or "Auto".
 .PARAMETER ExpandUdpPorts
     (Admin) Expand Windows dynamic UDP ephemeral port range to match TCP (1024-65535, 64,511 ports), preventing Event 4266 socket exhaustion during Steam/game matchmaking.
 .PARAMETER CleanConfig
-    Clean stale game configuration files and shader caches (with automatic .bak backup).
+    Clean stale game configuration files and crash locks (with automatic .bak backup).
 .PARAMETER Game
-    Target game when using -CleanConfig: "TheGreatCircle", "DOOMEternal", "DOOMTheDarkAges", "All" (default).
+    Target game when using -CleanConfig: "TheGreatCircle", "DOOMEternal", "DOOMTheDarkAges", "CrimsonDesert", or "All" (default).
+.PARAMETER CleanShaderCache
+    Purge compiled DirectX, AMD, and NVIDIA shader caches.
+.PARAMETER ShaderTarget
+    Target cache vendor when using -CleanShaderCache: "DirectX", "AMD", "NVIDIA", or "All" (default).
 .PARAMETER CleanSteamCache
     Purge Steam CEF HTML browser cache (%LOCALAPPDATA%\Steam\htmlcache).
 .PARAMETER KillHungSteam
     Terminate lingering headless or zombie Steam processes blocking relaunch.
 .PARAMETER InvestigateResolved
-    Investigate historical timeouts/crashes (up to 365 days back by default) that have since resolved themselves, clustering historical incident episodes and correlating system changes (driver updates, BIOS, registry/power mitigations) that stopped them.
+    Legacy switch (extends default lookback to 365 days; speculative cause/resolution attribution has been removed).
 .PARAMETER Quiet
     Suppress interactive banner output and return only the structured report object.
+.PARAMETER NoInteractive
+    Run non-interactively (used by desktop app and automation).
+.PARAMETER PassThru
+    Return the structured diagnostic report object to the pipeline in addition to console output.
+.PARAMETER OutputDir
+    Directory where CrashReport.html, CrashReport.json, CrashForensics.txt, and DriverCheck_SupportBundle.zip are written.
+.PARAMETER EmitProgress
+    Emit machine-readable @@DC_PROGRESS@@ status lines for the DriverCheck desktop app.
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -280,7 +296,7 @@ if ($AuditDisplays) {
     exit 0
 }
 if ($AuditKernelDrivers) {
-    & (Join-Path $PSScriptRoot "scripts\Disable-RogueKernelDrivers.ps1")
+    & (Join-Path $PSScriptRoot "scripts\Disable-RogueKernelDrivers.ps1") -AuditOnly
     exit 0
 }
 if ($AuditMotherboard) {
@@ -337,7 +353,7 @@ if (-not $Quiet) {
     Write-Host ""
     Write-Host "  +------------------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host "  |            DriverCheck - Game & PC Crash Troubleshooter              |" -ForegroundColor Cyan
-    Write-Host "  |                  Crash Check & Report (v5.0.0)                       |" -ForegroundColor Cyan
+    Write-Host "  |                  Crash Check & Report (v5.0.1)                       |" -ForegroundColor Cyan
     Write-Host "  +------------------------------------------------------------------------+" -ForegroundColor Cyan
     if ($scanMode -eq "InvestigateResolved") {
         Write-Host "  Scan Mode:    Historical Resolution Analysis (Past $MaxLookbackDays Days)" -ForegroundColor Cyan
@@ -1029,7 +1045,7 @@ $detectedCdbPath = if (Get-Command Find-DcCdbPath -ErrorAction SilentlyContinue)
 # Compile Report Object
 $reportObject = [PSCustomObject]@{
     GeneratedAt          = Get-Date
-    Version              = "5.0.0"
+    Version              = "5.0.1"
     IsElevated           = $isCurrentAdmin
     BlockedDumpFolders   = @($blockedDumpFolders)
     WinDbgAvailable      = [bool]($detectedCdbPath)

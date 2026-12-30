@@ -12,6 +12,7 @@
     Target speed: "Current" (default - preserves existing rate or restores Auto from forced 2.5G), "Auto", "1.0G", or "2.5G".
 .PARAMETER ExpandUdpPorts
     Expand Windows dynamic UDP ephemeral port range to match TCP (1024-65535, 64,511 ports), preventing Event 4266 port exhaustion under heavy Steam/game matchmaking socket traffic.
+    When passed alone without -Speed, updates UDP ports only; pass -Speed Current -ExpandUdpPorts to apply both Ethernet adapter fixes and UDP port expansion.
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]

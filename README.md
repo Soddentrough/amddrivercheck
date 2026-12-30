@@ -17,7 +17,7 @@ For headless/terminal use, double-click **`Run-Diagnostics.bat`** and press **`[
 
 ```text
 ========================================================================
-  DriverCheck - Game & PC Crash Troubleshooter (v5.0.0)
+  DriverCheck - Game & PC Crash Troubleshooter (v5.0.1)
 ========================================================================
 
   [1] Crash check and Report (Recommended)
@@ -106,7 +106,7 @@ PowerShell.exe -ExecutionPolicy Bypass -File .\Analyze-LatestCrash.ps1 -ExportJs
 To share your diagnostic results safely on Discord or Reddit:
 
 1. **Copy Summary**: Click **Copy Summary** in the top bar of `DriverCheck.exe` (or use the copy box at the bottom of the standalone HTML report).
-2. **Instant Support ZIP**: Click **Support ZIP** in `DriverCheck.exe` (or Option **`[3]`** in `Run-Diagnostics.bat` / `-ExportZip`). This builds `DriverCheck_SupportBundle.zip` containing the HTML report, `CrashForensics.txt`, `CrashReport.json`, `DiscordSummary.txt`, and redacted debugger logs.
+2. **Instant Support ZIP**: Click **Support ZIP** in `DriverCheck.exe` to build `DriverCheck_SupportBundle.zip` (containing `CrashReport.html`, `CrashForensics.txt`, `CrashReport.json`, `DiscordSummary.txt`, and redacted debugger logs). From the CLI (`Run-Diagnostics.bat` Option **`[3]`** or `-ExportZip`), DriverCheck creates `DriverCheck_SupportBundle_<timestamp>.zip` (containing `CrashReport.html`, `CrashForensics.txt`, sanitized game logs, and redacted debugger logs).
 
 ### Privacy & Redaction
 * **100% Local**: No diagnostic data is sent over the network.
@@ -119,30 +119,30 @@ To share your diagnostic results safely on Discord or Reddit:
 
 ---
 
-## Standalone Scripts (`scripts/`)
+## Standalone Scripts
 
-Each script in `scripts/` can also be run individually from PowerShell:
+Each standalone script (in `scripts/` or at the repository root) can also be run individually from PowerShell:
 
 | Script | Area | Description |
 | :--- | :--- | :--- |
-| **`Inspect-CrashDumps.ps1`** | Crash Dumps | Inspector for BSOD (`PAGEDU64`), LiveKernelReports, WER, Steam, Unreal, and Unity minidumps. |
-| **`Inspect-GameLogs.ps1`** | Logs | Scans Unreal, Unity, idTech, Source 2, Godot, Pearl Abyss, REDengine, Creation Engine, and RE Engine logs. |
-| **`Inspect-SteamLogs.ps1`** | Logs | Analyzes Steam IPC pipes, browser cache errors, and connection drops. |
-| **`Get-PnpDeviceDiagnostics.ps1`** | Hardware | Checks devices for missing drivers (Code 28) and errors (Code 43). |
-| **`Get-MotherboardAndChipsetDiagnostics.ps1`** | Hardware | Checks motherboard model, BIOS version/date, and chipset drivers (AMD/Intel). |
-| **`Get-GPUDriverDiagnostics.ps1`** | GPU | Checks GPU driver status/version, PCIe link, Vulkan layers, and Windows Update overwrite settings. |
-| **`Get-DisplayDiagnostics.ps1`** | Display | Checks connected monitors, EDID timings, and DisplayPort bandwidth limits. |
-| **`Get-PowerAndSleepDiagnostics.ps1`** | Power | Checks Windows Fast Startup, PCIe ASPM, crash dump readiness, and sleep/wake history. |
-| **`Get-BluetoothDiagnostics.ps1`** | Peripherals | Checks Bluetooth radios, controllers, and connection resets. |
-| **`Get-NetworkDiagnostics.ps1`** | Network | Checks network adapter speed, duplex settings, PCI resets, UDP port range, and link drops. |
-| **`Get-WindowsUpdateHistory.ps1`** | System | Lists recently installed Windows Quality Updates and driver updates. |
-| **`Clean-ShaderCache.ps1`** | Fix / Cleanup | Clears DirectX, AMD (`DxCache`/`DxcCache`/`VkCache`), and NVIDIA shader caches. |
-| **`Clean-GameConfig.ps1`** | Fix / Cleanup | Clears stuck game crash locks and stale configs (creates `.bak` backups first). |
-| **`Clean-SteamCache.ps1`** | Fix / Cleanup | Clears the Steam browser cache (`%LOCALAPPDATA%\Steam\htmlcache`). |
-| **`Repair-EthernetSettings.ps1`** | Fix / Cleanup | Disables Packet Priority & VLAN and NetAdapterCx idle power-down on Intel/Realtek adapters, and expands UDP ports. |
-| **`Repair-PciePowerSettings.ps1`** | Fix / Cleanup | Turns off PCIe Link State Power Management (ASPM) on the active power plan. |
-| **`Repair-GpuSleepSettings.ps1`** | Fix / Cleanup | Sets GPU watchdog timeout (`TdrDelay = 8s`) for 4K / HDMI 2.1 display wake stability. |
-| **`Disable-RogueKernelDrivers.ps1`** | Fix / Cleanup | Disables conflicting legacy kernel I/O drivers (`inpoutx64`, `winring0`, etc.). |
+| **`Get-GPUDriverDiagnostics.ps1`** *(root)* | GPU | Checks GPU driver status/version, PCIe link, Vulkan layers, and Windows Update overwrite settings (`-ApplyFix` locks policies). |
+| **`scripts/Inspect-CrashDumps.ps1`** | Crash Dumps | Inspector for BSOD (`PAGEDU64`), LiveKernelReports, WER, Steam, Unreal, and Unity minidumps. |
+| **`scripts/Inspect-GameLogs.ps1`** | Logs | Scans Unreal, Unity, idTech, Godot, Pearl Abyss, REDengine, Creation Engine, and RE Engine logs. |
+| **`scripts/Inspect-SteamLogs.ps1`** | Logs | Analyzes Steam IPC pipes, browser cache errors, and connection drops. |
+| **`scripts/Get-PnpDeviceDiagnostics.ps1`** | Hardware | Checks devices for missing drivers (Code 28) and errors (Code 43). |
+| **`scripts/Get-MotherboardAndChipsetDiagnostics.ps1`** | Hardware | Checks motherboard model, BIOS version/date, and chipset drivers (AMD/Intel). |
+| **`scripts/Get-DisplayDiagnostics.ps1`** | Display | Checks connected monitors, EDID timings, and DisplayPort bandwidth limits. |
+| **`scripts/Get-PowerAndSleepDiagnostics.ps1`** | Power | Checks Windows Fast Startup, PCIe ASPM, crash dump readiness, and sleep/wake history. |
+| **`scripts/Get-BluetoothDiagnostics.ps1`** | Peripherals | Checks Bluetooth radios, controllers, and connection resets. |
+| **`scripts/Get-NetworkDiagnostics.ps1`** | Network | Checks network adapter speed, duplex settings, PCI resets, UDP port range, and link drops. |
+| **`scripts/Get-WindowsUpdateHistory.ps1`** | System | Lists recently installed Windows Quality Updates and driver updates. |
+| **`scripts/Clean-ShaderCache.ps1`** | Fix / Cleanup | Clears DirectX, AMD (`DxCache`/`DxcCache`/`VkCache`/`GLCache`/`OclCache`), and NVIDIA shader caches. |
+| **`scripts/Clean-GameConfig.ps1`** | Fix / Cleanup | Clears stuck game crash locks and stale configs (creates `.bak` backups first). |
+| **`scripts/Clean-SteamCache.ps1`** | Fix / Cleanup | Clears the Steam browser cache (`%LOCALAPPDATA%\Steam\htmlcache`). |
+| **`scripts/Repair-EthernetSettings.ps1`** | Fix / Cleanup | Disables Packet Priority & VLAN and NetAdapterCx idle power-down on Intel/Realtek adapters, and expands UDP ports. |
+| **`scripts/Repair-PciePowerSettings.ps1`** | Fix / Cleanup | Turns off PCIe Link State Power Management (ASPM) on the active power plan. |
+| **`scripts/Repair-GpuSleepSettings.ps1`** | Fix / Cleanup | Sets GPU watchdog timeout (`TdrDelay = 8s`) for 4K / HDMI 2.1 display wake stability. |
+| **`scripts/Disable-RogueKernelDrivers.ps1`** | Fix / Cleanup | Disables conflicting legacy kernel I/O drivers (`inpoutx64`, `winring0`, etc.). |
 
 ---
 
@@ -150,7 +150,7 @@ Each script in `scripts/` can also be run individually from PowerShell:
 
 All diagnostic scans are **read-only**. When you choose to apply a fix, the following safeguards apply:
 
-* **Automatic Backups**: Registry, power plan, network adapter, and service state changes are backed up to `%LOCALAPPDATA%\DriverCheck\Backups` before changes are applied (and can be restored in the app's **Fixes & Rollback** tab or via `Restore-DcRemediationState`). Game configuration cleanup (`Clean-GameConfig.ps1`) creates `.bak` file copies in the same folder.
+* **Automatic Backups**: Registry (`SearchOrderConfig`, `TdrDelay`, Fast Startup) and network adapter changes are backed up to `%LOCALAPPDATA%\DriverCheck\Backups` before changes are applied (and can be restored in the app's **Fixes & Rollback** tab or via `Restore-DcRemediationState`). Game configuration cleanup (`Clean-GameConfig.ps1`) creates `.bak` file copies in the same folder. PCIe ASPM (`Repair-PciePowerSettings.ps1`) is a standard Windows power-plan toggle reversible via Power Options.
 * **Preserved Link Speed & Power Efficiency**: `Repair-EthernetSettings.ps1` preserves your active negotiated Ethernet link speed by default, and `Repair-GpuSleepSettings.ps1` extends `TdrDelay` to 8 seconds without disabling GPU sleep states.
 * **Non-Destructive Driver Disabling**: `Disable-RogueKernelDrivers.ps1` sets legacy driver services to `disabled` via Service Control Manager (`sc.exe`) without deleting files.
 
@@ -177,5 +177,5 @@ dotnet test app\DriverCheck.sln -c Release
 Invoke-Pester .\tests\AppIntegration.Tests.ps1, .\tests\PlatformDiagnostics.Tests.ps1, .\tests\ResolvedTimeoutAnalysis.Tests.ps1
 
 # Build release portable ZIP (and Inno Setup installer if ISCC.exe is installed)
-.\build-release.ps1 -Version 5.0.0
+.\build-release.ps1 -Version 5.0.1
 ```

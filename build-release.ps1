@@ -6,7 +6,7 @@
     the PowerShell diagnostic modules, scripts, CLI fallback, and documentation into
     a distributable portable ZIP (and Inno Setup installer if iscc.exe is installed).
 .PARAMETER Version
-    Release version tag (default: "5.0.0").
+    Release version tag (default: "5.0.1").
 .PARAMETER SelfContained
     Publish DriverCheck.exe as a self-contained single-file win-x64 executable (default: $true).
 .PARAMETER SkipAppBuild
@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $false)]
-    [string]$Version = "5.0.0",
+    [string]$Version = "5.0.1",
 
     [Parameter(Mandatory = $false)]
     [bool]$SelfContained = $true,

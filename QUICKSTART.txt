@@ -10,7 +10,7 @@ QUICK START:
    standard-user scan.
 4. Review the plain-English Verdict, Cause Separation, and "What This
    Rules Out", then apply any backed-up 1-click fixes under Fixes &
-   Rollback (all system fixes save a restore snapshot to
+   Rollback (registry and network fixes save a restore snapshot to
    %LOCALAPPDATA%\DriverCheck\Backups).
 
 ------------------------------------------------------------------------
@@ -80,6 +80,7 @@ SHARING RESULTS FOR TECH SUPPORT (DISCORD / REDDIT):
 - In DriverCheck.exe: click "Copy Summary" in the top bar for a
   redacted plain-text summary, or click "Support ZIP" to instantly
   generate DriverCheck_SupportBundle.zip.
-- In Run-Diagnostics.bat: select Option [3] to create a Support ZIP.
+- In Run-Diagnostics.bat: select Option [3] to create
+  DriverCheck_SupportBundle_<timestamp>.zip.
 
 For more details, see README.md.

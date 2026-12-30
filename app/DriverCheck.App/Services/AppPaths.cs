@@ -5,7 +5,7 @@ namespace DriverCheck.App.Services;
 
 public static class AppPaths
 {
-    public const string AppVersion = "5.0.0";
+    public const string AppVersion = "5.0.1";
 
     public static string GetAppDataRoot(string? overrideRoot = null)
     {

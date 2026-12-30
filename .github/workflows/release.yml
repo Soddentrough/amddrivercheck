@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. 5.0.0)'
+        description: 'Release version tag (e.g. 5.0.1)'
         required: true
-        default: '5.0.0'
+        default: '5.0.1'
 
 jobs:
   build-release:
@@ -63,7 +63,7 @@ jobs:
         run: |
           $pesterMod = Import-Module Pester -PassThru -ErrorAction Stop
           Write-Host "Using Pester $($pesterMod.Version)"
-          $testFiles = @(".\tests\PlatformDiagnostics.Tests.ps1", ".\tests\AppIntegration.Tests.ps1")
+          $testFiles = @(".\tests\PlatformDiagnostics.Tests.ps1", ".\tests\AppIntegration.Tests.ps1", ".\tests\ResolvedTimeoutAnalysis.Tests.ps1")
           if ($pesterMod.Version.Major -ge 5) {
             $cfg = New-PesterConfiguration
             $cfg.Run.Path = $testFiles
@@ -90,7 +90,7 @@ jobs:
           if (-not $ver) {
             $ver = "${{ github.ref_name }}".TrimStart('v')
           }
-          if (-not $ver) { $ver = "5.0.0" }
+          if (-not $ver) { $ver = "5.0.1" }
           .\build-release.ps1 -Version $ver
 
       - name: Compute Release Checksums
@@ -117,18 +117,9 @@ jobs:
             dist/*.zip
             dist/*.exe
           name: DriverCheck ${{ github.ref_name }}
+          generate_release_notes: true
           body: |
-            ## Automated Game & System Crash Diagnostic Suite
-
-            ### What's New in v5.0.0
-            - **Desktop App (`DriverCheck.exe`) & Windows Installer (`DriverCheck-Setup-v5.0.0.exe`):** Interactive UI with Verdict & Overview, Cause Separation, Timeline & Forensics, Hardware & Drivers, backed-up 1-click Fixes & Rollback, and offline `PAGEDU64` BSOD decoding.
-            - **Fixes #1:** Resolved PowerShell `-ForegroundColor if (...)` parameter binding error in `scripts/Get-PnpDeviceDiagnostics.ps1` and added automated CI delimiter/parameter syntax checks.
-            - **Expanded Platform & Stability Diagnostics:**
-              - Per-monitor active resolution/refresh-rate mismatch detection and mixed iGPU/dGPU display routing detection
-              - DDR5/DDR4 EXPO/XMP awareness, DIMM slot population checks (`A1+B1` / single-channel vs `A2+B2`), and kit mismatch detection
-              - AM5 (`B650`/`X670`/`A620` AGESA) and Intel 13th/14th Gen (`0x129`/`0x12B`) BIOS platform advisories
-              - Kernel anti-cheat (Riot Vanguard, Easy Anti-Cheat, BattlEye) + UEFI Secure Boot / HVCI / TPM + Windows Code Integrity block detection
-              - Orphaned/duplicate AMD Ryzen Master service detection, custom PowerPlay override checks, and expanded Unreal Engine crash log matching
+            ## Automated Game & System Crash Diagnostic Suite (${{ github.ref_name }})
 
             ### 🚀 Download & Run
             - **Installer (Recommended):** Download and run **`${{ steps.checksum.outputs.EXE_NAME }}`**, then launch **DriverCheck** from the Start Menu.
