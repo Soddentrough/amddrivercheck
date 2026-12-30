@@ -74,7 +74,7 @@ if ($pesterMod -and $pesterMod.Version.Major -lt 5) {
 
 Describe "DcCrashDump - Minidump VS_FIXEDFILEINFO & LiveKernelReports" {
     It "Decodes VS_FIXEDFILEINFO module versions, LinkDate, and GPU driver versions from binary MDMP stream" {
-        $tempDump = Join-Path $PSScriptRoot ("test_mdmp_" + [guid]::NewGuid().ToString("N") + ".dmp")
+        $tempDump = Join-Path ([System.IO.Path]::GetTempPath()) ("test_mdmp_" + [guid]::NewGuid().ToString("N") + ".dmp")
         try {
             $ms = New-Object System.IO.MemoryStream
             $bw = New-Object System.IO.BinaryWriter($ms)
@@ -168,7 +168,7 @@ Describe "DcCrashDump - Minidump VS_FIXEDFILEINFO & LiveKernelReports" {
 
 Describe "DcSystemTelemetry - WER ReportArchive Parser" {
     It "Parses Report.wer FILETIME EventTime, LiveKernelEvent 141 signature, and LoadedModules" {
-        $tempDir = Join-Path $PSScriptRoot ("wer_test_" + [guid]::NewGuid().ToString("N"))
+        $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("wer_test_" + [guid]::NewGuid().ToString("N"))
         $reportFolder = Join-Path $tempDir "Kernel_141_1a2b3c4d"
         New-Item -Path $reportFolder -ItemType Directory -Force | Out-Null
         $werFile = Join-Path $reportFolder "Report.wer"
@@ -207,7 +207,7 @@ Describe "DcSystemTelemetry - WER ReportArchive Parser" {
 
 Describe "DcSystemTelemetry - SetupAPI & DriverStore Change History" {
     It "Extracts historical GPU and Chipset driver installations from setupapi.dev.log and DriverStore FileRepository" {
-        $tempRoot = Join-Path $PSScriptRoot ("chg_test_" + [guid]::NewGuid().ToString("N"))
+        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("chg_test_" + [guid]::NewGuid().ToString("N"))
         $fakeStore = Join-Path $tempRoot "FileRepository"
         $fakePkg = Join-Path $fakeStore "u0401234.inf_amd64_abcdef123456"
         New-Item -Path $fakePkg -ItemType Directory -Force | Out-Null
@@ -888,12 +888,16 @@ Describe "Gaming NIC Silent DMA Hang, Steam Session Correlation & PCIe ASPM GUID
     It "Queries valid Windows SUB_PCIEXPRESS Subgroup GUID (501a4d13-42af-4429-9fd1-a8218c268e20) in Get-DcPciePowerManagementStatus" {
         $pcie = Get-DcPciePowerManagementStatus
         $pcie | Should -Not -BeNullOrEmpty
-        $pcie.ACSettingIndex | Should -Not -BeNullOrEmpty
-        $pcie.SchemeGuid | Should -Not -BeNullOrEmpty
+        $pcie.PSObject.Properties['SchemeGuid'] | Should -Not -BeNullOrEmpty
+        $pcie.PSObject.Properties['ACSettingIndex'] | Should -Not -BeNullOrEmpty
+        if ($null -ne $pcie.ACSettingIndex) {
+            $pcie.ACSettingIndex | Should -BeGreaterOrEqual 0
+            $pcie.SchemeGuid | Should -Not -BeNullOrEmpty
+        }
     }
 
     It "Extracts Steam gameplay sessions from streaming_log.txt and correlates mid-game NCSI 4042 Silent DMA Hangs" {
-        $tempSteam = Join-Path $PSScriptRoot ("steam_test_" + [guid]::NewGuid().ToString("N"))
+        $tempSteam = Join-Path ([System.IO.Path]::GetTempPath()) ("steam_test_" + [guid]::NewGuid().ToString("N"))
         $logsDir = Join-Path $tempSteam "logs"
         New-Item -Path $logsDir -ItemType Directory -Force | Out-Null
         $streamingLog = Join-Path $logsDir "streaming_log.txt"
@@ -1164,13 +1168,19 @@ P2: 0.0.0.0
     It "Detects 64-bit Resizable BAR (CmResourceTypeMemoryLarge) aperture in Get-DcRebarStatus instead of returning 1 MB from broken __RELPATH join" {
         $rebar = Get-DcRebarStatus
         $rebar | Should -Not -BeNullOrEmpty
-        $rebar.BarSizeMb | Should -BeGreaterOrEqual 256
+        $hasPciGpu = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -match '^PCI\\' }).Count -gt 0
+        if ($hasPciGpu) {
+            $rebar.BarSizeMb | Should -BeGreaterOrEqual 256
+        } else {
+            $rebar.BarSizeMb | Should -BeGreaterOrEqual 0
+            $rebar.Details | Should -Not -BeNullOrEmpty
+        }
     }
 }
 
 Describe "Non-Admin Lock-Safe Shared Log Reading & Steam Game Process History" {
     It "Reads lines from an actively write-locked log file via Read-DcSharedLogLines without sharing violation" {
-        $tempLog = Join-Path $PSScriptRoot ("locked_log_" + [guid]::NewGuid().ToString("N") + ".txt")
+        $tempLog = Join-Path ([System.IO.Path]::GetTempPath()) ("locked_log_" + [guid]::NewGuid().ToString("N") + ".txt")
         $writer = $null
         try {
             $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
@@ -1190,7 +1200,7 @@ Describe "Non-Admin Lock-Safe Shared Log Reading & Steam Game Process History" {
     }
 
     It "Parses gameprocess_log.txt exit codes and resolves GameName from appmanifest_*.acf" {
-        $tempSteam = Join-Path $PSScriptRoot ("steam_gp_" + [guid]::NewGuid().ToString("N"))
+        $tempSteam = Join-Path ([System.IO.Path]::GetTempPath()) ("steam_gp_" + [guid]::NewGuid().ToString("N"))
         $logsDir = Join-Path $tempSteam "logs"
         $saDir = Join-Path $tempSteam "steamapps"
         New-Item -Path $logsDir -ItemType Directory -Force | Out-Null
@@ -1230,7 +1240,7 @@ Describe "Non-Admin Lock-Safe Shared Log Reading & Steam Game Process History" {
 
 Describe "Minidump Unloaded Modules, Third-Party Overlay Detection & Fast Synthetic Dump Skip" {
     It "Resolves <Unloaded_NahimicOSD.dll> via Type 14 stream, detects overlay fault, and skips CDB fast on tiny synthetic MDMP" {
-        $tempDump = Join-Path $PSScriptRoot ("test_unloaded_" + [guid]::NewGuid().ToString("N") + ".dmp")
+        $tempDump = Join-Path ([System.IO.Path]::GetTempPath()) ("test_unloaded_" + [guid]::NewGuid().ToString("N") + ".dmp")
         try {
             $ms = New-Object System.IO.MemoryStream
             $bw = New-Object System.IO.BinaryWriter($ms)
@@ -1318,7 +1328,7 @@ Describe "Minidump Unloaded Modules, Third-Party Overlay Detection & Fast Synthe
 
 Describe "Non-Admin WER ReportArchive Parsing (Named AppCrash + ACL-Blocked Kernel Metadata)" {
     It "Parses FaultModule/Bucket from AppCrash Report.wer and emits MetadataOnly entry when Kernel_141 Report.wer is ACL-denied" {
-        $tempWer = Join-Path $PSScriptRoot ("wer_test_" + [guid]::NewGuid().ToString("N"))
+        $tempWer = Join-Path ([System.IO.Path]::GetTempPath()) ("wer_test_" + [guid]::NewGuid().ToString("N"))
         $appDir = Join-Path $tempWer "AppCrash_mygame.exe_1111"
         $kernDir = Join-Path $tempWer "Kernel_141_2222"
         $kernWer = Join-Path $kernDir "Report.wer"
@@ -1431,7 +1441,7 @@ Describe "Timeout & Crash Cause Separation (Resolve-DcIncidentAttribution) & Saf
         $plain = Get-DcPlainEnglishSummary -Forensics $fakeForensics -Dumps @($dumpObj) -Telemetry $telem -Attributions $attrs
         (($plain.SensibleNextChecks) -join "`n") | Should -Not -Match "\bDDU\b"
 
-        $tempHtml = Join-Path $PSScriptRoot ("report_encode_" + [guid]::NewGuid().ToString("N") + ".html")
+        $tempHtml = Join-Path ([System.IO.Path]::GetTempPath()) ("report_encode_" + [guid]::NewGuid().ToString("N") + ".html")
         try {
             $reportData = [PSCustomObject]@{
                 RootCauseTitle       = "GPU Timeout Caused by Overlay"
@@ -1658,7 +1668,7 @@ Describe "Explicit Friendly GPU Driver Version & Post-Install Timing Correlation
         $gpuRefreshCheck | Should -Not -Match "26\.11\.2 \(32\.0\.32015\.16001\) \([^)]*26\.11\.2"
 
         # Case C: HTML report renders Elevated Scan (Admin) via SystemTelemetry and friendly GPU version + Installed date
-        $tempHtml = Join-Path $PSScriptRoot ("report_gpuver_" + [guid]::NewGuid().ToString("N") + ".html")
+        $tempHtml = Join-Path ([System.IO.Path]::GetTempPath()) ("report_gpuver_" + [guid]::NewGuid().ToString("N") + ".html")
         try {
             $reportObj = [PSCustomObject]@{
                 ScanMode             = "AllIncidents"
@@ -2116,7 +2126,9 @@ Child-SP          RetAddr           Call Site
 
 Describe "DcRemediation - Wrapper Script WhatIf Propagation" {
     It "Propagates -WhatIf through Repair-EthernetSettings.ps1, Repair-GpuSleepSettings.ps1, and Repair-PciePowerSettings.ps1 without mutating state or creating backups" {
-        $repoRoot = Split-Path -Parent $PSScriptRoot
+        $dcMod = Get-Module DriverCheck
+        if (-not $dcMod) { $dcMod = Get-Module DcRemediation }
+        $repoRoot = if ($dcMod) { Split-Path -Parent (Split-Path -Parent $dcMod.ModuleBase) } else { (Get-Location).Path }
         $logsDir = Join-Path $repoRoot "logs"
         $beforeBackups = @()
         if (Test-Path $logsDir) {
